@@ -69,6 +69,16 @@ Windows x64 构建输出到 `out\fnmovie-20261007\windows-amd64`。
 
 在 PowerShell 中运行一次 `pwsh -File scripts/install-command.ps1`，然后在仓库目录输入 `fnmovie patch`、`fnmovie minor` 或 `fnmovie major`。命令会更新 `mygo.json` 版本、提交并创建对应的 `vX.Y.Z` tag，再依次推送当前分支和 tag。GitHub Actions 会构建 Windows x64 和 macOS arm64 安装包，并将两者发布到同一个 Release。发布要求工作区干净且当前分支配置了远程 upstream，当前分支上已提交但尚未推送的提交也会一起推送。可用 `fnmovie patch -WhatIf` 预览。
 
+
+发布前检查：
+
+- 确认版本号、变更和 CI 结果；检查两个平台的产物名称及架构。
+- 在 Windows 测试安装版和便携版，在 Apple Silicon Mac 安装并启动 DMG；确认当前签名状态。
+- 验证登录、凭据保存和退出，浏览影视库、搜索、详情、人物和收藏。
+- 验证播放、暂停、进度跳转、音轨、字幕、倍速、音量，以及续播和进度同步。
+- 验证缓存恢复与账号隔离，以及升级安装后配置和缓存保留。
+- 核对 Release 资产并记录校验值；真实 NAS 和原生设备未覆盖的项目应明确记录。
+
 ## 许可证
 
 本项目采用 [MIT 许可证](LICENSE)。随应用分发的第三方组件适用各自的许可证，详见[第三方声明](resources/THIRD-PARTY-NOTICES.md)。

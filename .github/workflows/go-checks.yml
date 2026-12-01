@@ -9,7 +9,12 @@ permissions:
 
 jobs:
   test-and-vet:
-    runs-on: windows-latest
+    name: Test and vet (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -21,6 +26,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Install macOS libmpv
+        if: runner.os == 'macOS'
+        run: |
+          brew install mpv
+          echo "FNMOVIE_TEST_LIBMPV=$(brew --prefix mpv)/lib/libmpv.dylib" >> "$GITHUB_ENV"
 
       - name: Test application
         run: go test ./...

@@ -6,6 +6,18 @@ import (
 	"time"
 )
 
+func (a *appState) cancelSessionRequests() {
+	if a.loginCancel != nil {
+		a.loginCancel()
+		a.loginCancel = nil
+	}
+	if a.libraryCancel != nil {
+		a.libraryCancel()
+		a.libraryCancel = nil
+	}
+	a.cancelCatalogRequests()
+}
+
 func (a *appState) logout() {
 	if err := DeleteCredential(a.settings.ServerURL); err != nil {
 		a.logoutErr = "无法移除此设备上的登录凭据，请重试"
@@ -18,10 +30,7 @@ func (a *appState) logout() {
 	a.playbackFailedID = ""
 	a.resetHome()
 	a.posters.CancelPending()
-	if a.loginCancel != nil {
-		a.loginCancel()
-		a.loginCancel = nil
-	}
+	a.cancelSessionRequests()
 	a.busy = false
 	if a.playback.Active || a.playbackLoading {
 		a.stopPlayback()
@@ -29,11 +38,6 @@ func (a *appState) logout() {
 		a.cancelPlaybackLoading()
 	}
 	a.closePerson()
-	if a.libraryCancel != nil {
-		a.libraryCancel()
-		a.libraryCancel = nil
-	}
-	a.cancelCatalogRequests()
 	a.loggedIn = false
 	a.loginOpen = true
 	a.libraryLoading = false
@@ -99,6 +103,9 @@ func (a *appState) login() {
 	go func() {
 		server := NewServer(serverURL, "")
 		result, err := server.LoginContext(ctx, username, password)
+		if ctx.Err() != nil {
+			return
+		}
 		a.window.Update(func() {
 			if ctx.Err() != nil {
 				return

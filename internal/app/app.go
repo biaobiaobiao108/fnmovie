@@ -93,6 +93,7 @@ func Run() {
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		app.cancelSessionRequests()
 		app.resetHome()
 		app.home.Closed = true
 		app.closeDetail()
@@ -294,6 +295,6 @@ func isAuthError(err error) bool {
 	if errors.As(err, &apiErr) && apiErr != nil && apiErr.Code == 401 {
 		return true
 	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "sign") || strings.Contains(message, "401") || strings.Contains(message, "unauthor")
+	var httpErr *HTTPError
+	return errors.As(err, &httpErr) && httpErr.StatusCode == 401
 }

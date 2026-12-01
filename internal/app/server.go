@@ -123,6 +123,14 @@ func (p *PlaybackProxy) Close() {
 	}
 }
 
+type HTTPError struct {
+	StatusCode int
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("服务器 HTTP %d", e.StatusCode)
+}
+
 type APIError struct {
 	Code int             `json:"code"`
 	Msg  string          `json:"msg"`
@@ -484,7 +492,8 @@ func (s *Server) DetailContext(ctx context.Context, item MediaItem) (MediaItem, 
 	apiRoute := resource + "/" + url.PathEscape(item.ID)
 	var response any
 	if err := s.requestContext(ctx, "GET", "v1", apiRoute, nil, &response, s.tokenValue()); err != nil {
-		if strings.Contains(err.Error(), "501") || strings.Contains(err.Error(), "404") {
+		var httpErr *HTTPError
+		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusNotFound || httpErr.StatusCode == http.StatusNotImplemented) {
 			return item, nil
 		}
 		return item, err
@@ -1361,10 +1370,10 @@ func (s *Server) requestContext(ctx context.Context, method, version, route stri
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("服务器 HTTP %d", resp.StatusCode)
+		return &HTTPError{StatusCode: resp.StatusCode}
 	}
 	if err := json.Unmarshal(data, dest); err != nil {
-		return fmt.Errorf("服务器返回了无法识别的数据")
+		return fmt.Errorf("服务器返回了无法识别的数据: %w", err)
 	}
 	var apiError APIError
 	if err := json.Unmarshal(data, &apiError); err == nil && apiError.Code != 0 && apiError.Code != 200 && apiError.Code != 2000 {
