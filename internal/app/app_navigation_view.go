@@ -205,6 +205,10 @@ func (a *appState) navButton(c *ui.Context, icon *ui.SVG, label, key string) {
 	}
 }
 
+func usesPlainHTTP(address string) bool {
+	return strings.HasPrefix(strings.ToLower(normalizeServerURL(address)), "http://")
+}
+
 func (a *appState) loginModal(c *ui.Context) {
 	ui.Modal(c, &a.loginOpen, func() {
 		t := c.Theme()
@@ -213,7 +217,9 @@ func (a *appState) loginModal(c *ui.Context) {
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "服务器地址").FontSize(13)
 				ui.TextInput(c.Key("login-address"), &a.serverAddress).FillWidth().Placeholder("http://nas.example:5666/v").Label("服务器地址")
-				ui.Text(c, "外网连接请使用 HTTPS").FontSize(12).TextColor(t.TextMuted)
+				if usesPlainHTTP(a.serverAddress) {
+					ui.Text(c, "HTTP 连接未加密，外网建议使用 HTTPS").FontSize(12).TextColor(t.TextMuted)
+				}
 			})
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, "用户名").FontSize(13)

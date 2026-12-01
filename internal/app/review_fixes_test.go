@@ -66,3 +66,18 @@ func TestCancelSessionRequests(t *testing.T) {
 		t.Fatal("requests not cancelled")
 	}
 }
+
+func TestUsesPlainHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		address string
+		want    bool
+	}{
+		{"", false}, {"   ", false}, {"nas.local:5666", true},
+		{" http://nas.local ", true}, {"HTTP://nas.local", true},
+		{"https://nas.local", false}, {"HTTPS://nas.local", false},
+	} {
+		if got := usesPlainHTTP(tc.address); got != tc.want {
+			t.Errorf("usesPlainHTTP(%q) = %v, want %v", tc.address, got, tc.want)
+		}
+	}
+}

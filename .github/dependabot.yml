@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: gomod
+    directory: /internal/mygooverlay
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
