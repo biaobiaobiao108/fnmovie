@@ -281,10 +281,13 @@ func (a *appState) loadLibrary() {
 	username := a.settings.Username
 	key := catalogStateKey(libraryID, mediaType, query)
 	for otherKey, other := range a.catalogs {
-		if otherKey != key && other.Cancel != nil {
-			other.Cancel()
+		if otherKey != key {
+			if other.Cancel != nil {
+				other.Cancel()
+			}
 			other.Cancel = nil
 			other.Loading = false
+			other.PageAutoRequested = false
 		}
 	}
 	state := a.catalogs[key]

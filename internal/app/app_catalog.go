@@ -69,9 +69,10 @@ func (a *appState) cancelCatalogRequests() {
 	for _, state := range a.catalogs {
 		if state.Cancel != nil {
 			state.Cancel()
-			state.Cancel = nil
-			state.Loading = false
 		}
+		state.Cancel = nil
+		state.Loading = false
+		state.PageAutoRequested = false
 	}
 }
 

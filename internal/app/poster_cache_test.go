@@ -92,7 +92,7 @@ func TestPosterCacheSeparatesAccountsSharingAnImageURL(t *testing.T) {
 	}
 }
 
-func TestPlaybackDropsPostersAndRejectsObsoleteDecode(t *testing.T) {
+func TestPlaybackPausesPosterWorkAndRejectsObsoleteDecode(t *testing.T) {
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 20, 30))); err != nil {
 		t.Fatal(err)
@@ -141,8 +141,8 @@ func TestPlaybackDropsPostersAndRejectsObsoleteDecode(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("playback did not cancel the active image request")
 	}
-	if items, size, pending := loader.Stats(); items != 0 || size != 0 || pending != 0 || len(loader.queue) != 0 {
-		t.Fatalf("playback retained work: items=%d bytes=%d pending=%d", items, size, pending)
+	if items, size, pending := loader.Stats(); items != 1 || size != 4 || pending != 0 || len(loader.queue) != 0 {
+		t.Fatalf("playback work/cache state: items=%d bytes=%d pending=%d", items, size, pending)
 	}
 	loader.GetOrRequest(server, serverHTTP.URL, 20, 30, nil)
 	if _, _, pending := loader.Stats(); pending != 0 {
@@ -160,8 +160,37 @@ func TestPlaybackDropsPostersAndRejectsObsoleteDecode(t *testing.T) {
 	if obsoleteCallback.Load() || calls.Load() != 2 {
 		t.Fatalf("obsolete decode was accepted or queued work ran: callback=%v calls=%d", obsoleteCallback.Load(), calls.Load())
 	}
-	if items, size, pending := loader.Stats(); items != 1 || size <= 0 || pending != 0 {
+	if items, size, pending := loader.Stats(); items != 2 || size <= 0 || pending != 0 {
 		t.Fatalf("resumed cache invalid: items=%d bytes=%d pending=%d", items, size, pending)
+	}
+}
+
+func TestMediaCardRetainsPosterDuringPlayback(t *testing.T) {
+	server := NewServer("http://example.test", "")
+	loader := &PosterLoader{
+		queue: make(chan posterRequest, posterQueueLimit), pending: map[posterKey]uint64{},
+		failed: map[posterKey]time.Time{}, entries: map[posterKey]*list.Element{},
+		lru: list.New(), maxBytes: posterCacheBudget,
+	}
+	artwork := image.NewRGBA(image.Rect(0, 0, 150, 225))
+	for y := range 225 {
+		for x := range 150 {
+			artwork.SetRGBA(x, y, color.RGBA{R: 24, G: 164, B: 98, A: 255})
+		}
+	}
+	item := MediaItem{ID: "movie-1", Title: "测试影片", Poster: "/poster.jpg"}
+	loader.putLocked(posterKey{URL: server.imageURL(item.Poster), Width: 150, Height: 225}, ui.NewBitmap(artwork), 150*225*4)
+	a := &appState{server: server, posters: loader, displayScale: 1}
+	loader.SetPlayback(true)
+
+	tester := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(movieTheme())
+		a.mediaGridCard(c, item.ID, item, "", "")
+	}, 150, 286)
+	tester.Frame()
+	pixel := tester.Image().RGBAAt(75, 112)
+	if pixel.R > 60 || pixel.G < 120 || pixel.B > 140 {
+		t.Fatalf("media card lost its poster during playback: %+v", pixel)
 	}
 }
 
@@ -294,8 +323,14 @@ func TestHomeKeepsDecodedPreviewWhileBackdropLoads(t *testing.T) {
 		t.Fatal("loaded backdrop did not replace preview")
 	}
 	loader.SetPlayback(true)
-	if loader.Cached(server.imageURL(item.Poster), w, h) != nil {
-		t.Fatal("preview survived playback cache release")
+	if got := loader.Cached(server.imageURL(item.Poster), w, h); got != preview {
+		t.Fatal("cached preview disappeared when playback paused artwork work")
+	}
+	if got := a.homeHeroImage(item, 800); got != backdrop {
+		t.Fatal("home artwork disappeared from the browsing UI during playback")
+	}
+	if len(loader.queue) != 0 {
+		t.Fatalf("playback scheduled new artwork work: queue=%d", len(loader.queue))
 	}
 }
 

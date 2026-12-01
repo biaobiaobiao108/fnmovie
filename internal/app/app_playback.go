@@ -12,6 +12,9 @@ func (a *appState) startPlayback(item MediaItem) {
 	if a.server == nil {
 		return
 	}
+	// Playback leaves the catalog behind and competes with video for bandwidth.
+	// Cancel unfinished pagination instead of keeping a spinner alive off-screen.
+	a.cancelCatalogRequests()
 	if a.playback.Active || a.playbackLoading {
 		a.stopPlayback()
 	}

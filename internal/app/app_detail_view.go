@@ -9,6 +9,9 @@ import (
 )
 
 func (a *appState) openDetail(item MediaItem) {
+	// The catalog page is no longer visible. Stop background pagination so its
+	// loading indicator cannot outlive the list when the user returns.
+	a.cancelCatalogRequests()
 	a.cancelDetailRequests()
 	a.detailRequest++
 	detailRequest := a.detailRequest

@@ -99,15 +99,15 @@ func (p *PosterLoader) GetOrRequest(server *Server, remoteURL string, width, hei
 	}
 	p.mu.Lock()
 	key := posterKey{Scope: p.scope, URL: remoteURL, Width: width, Height: height}
-	if p.paused || p.closed {
-		p.mu.Unlock()
-		return nil
-	}
 	if element := p.entries[key]; element != nil {
 		p.lru.MoveToFront(element)
 		bitmap := element.Value.(*posterEntry).bitmap
 		p.mu.Unlock()
 		return bitmap
+	}
+	if p.paused || p.closed {
+		p.mu.Unlock()
+		return nil
 	}
 	if _, exists := p.pending[key]; exists || time.Now().Before(p.failed[key]) || len(p.pending) >= posterQueueLimit {
 		p.mu.Unlock()
@@ -140,9 +140,6 @@ func (p *PosterLoader) Cached(remoteURL string, width, height int) *ui.Bitmap {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.paused {
-		return nil
-	}
 	if element := p.entries[posterKey{Scope: p.scope, URL: remoteURL, Width: width, Height: height}]; element != nil {
 		p.lru.MoveToFront(element)
 		return element.Value.(*posterEntry).bitmap
@@ -156,9 +153,6 @@ func (p *PosterLoader) Tint(remoteURL string, width, height int) (ui.Color, bool
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.paused {
-		return ui.Color{}, false
-	}
 	if element := p.entries[posterKey{Scope: p.scope, URL: remoteURL, Width: width, Height: height}]; element != nil {
 		p.lru.MoveToFront(element)
 		return element.Value.(*posterEntry).tint, true
@@ -209,8 +203,9 @@ func (p *PosterLoader) worker() {
 	}
 }
 
-// SetPlayback releases browsing artwork and drops queued work while the video
-// owns the viewport. Sources remain on disk for inexpensive return navigation.
+// SetPlayback stops new artwork work while the video owns the viewport. Keep
+// decoded entries because the separate player window leaves the browsing UI
+// visible and it may rebuild while playback is active.
 func (p *PosterLoader) SetPlayback(active bool) {
 	if p == nil {
 		return
@@ -222,11 +217,6 @@ func (p *PosterLoader) SetPlayback(active bool) {
 	}
 	p.paused = active
 	p.cancelRequestsLocked()
-	if active {
-		clear(p.entries)
-		p.lru.Init()
-		p.used = 0
-	}
 	p.mu.Unlock()
 }
 
