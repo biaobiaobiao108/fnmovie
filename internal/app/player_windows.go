@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"runtime"
@@ -38,6 +39,7 @@ var (
 	procClientToScreen        = user32Player.NewProc("ClientToScreen")
 	procSetWindowLongPtrW     = user32Player.NewProc("SetWindowLongPtrW")
 	procCallWindowProcW       = user32Player.NewProc("CallWindowProcW")
+	procDefWindowProcW        = user32Player.NewProc("DefWindowProcW")
 	procReleaseCapture        = user32Player.NewProc("ReleaseCapture")
 	procSendMessageW          = user32Player.NewProc("SendMessageW")
 	procSetWindowRgn          = user32Player.NewProc("SetWindowRgn")
@@ -80,12 +82,22 @@ func absDiff(a, b int16) int16 {
 func playerSurfaceWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	val, ok := playerSurfaces.Load(hwnd)
 	if !ok {
-		return 0
+		res, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return res
 	}
 	state := val.(*playerSurfaceState)
 	original := state.originalProc
 
 	switch msg {
+	case 0x0082: // WM_NCDESTROY
+		playerSurfaces.Delete(hwnd)
+		if original != 0 {
+			procSetWindowLongPtrW.Call(hwnd, ^uintptr(3), original)
+			res, _, _ := procCallWindowProcW.Call(original, hwnd, uintptr(msg), wParam, lParam)
+			return res
+		}
+		res, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return res
 	case 0x0203: // WM_LBUTTONDBLCLK
 		state.mu.Lock()
 		state.lastClickTime = time.Time{}
@@ -177,13 +189,23 @@ var (
 func playerHeaderWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	val, ok := playerHeaders.Load(hwnd)
 	if !ok {
-		return 0
+		res, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return res
 	}
 	state := val.(*playerHeaderState)
 	original := state.originalProc
 	owner := state.owner
 
 	switch msg {
+	case 0x0082: // WM_NCDESTROY
+		playerHeaders.Delete(hwnd)
+		if original != 0 {
+			procSetWindowLongPtrW.Call(hwnd, ^uintptr(3), original)
+			res, _, _ := procCallWindowProcW.Call(original, hwnd, uintptr(msg), wParam, lParam)
+			return res
+		}
+		res, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
+		return res
 	case 0x00A1: // WM_NCLBUTTONDOWN
 		if owner != 0 {
 			procReleaseCapture.Call()
@@ -305,22 +327,21 @@ func fitPlayerSurface(host uintptr) {
 			if vp.W > 0 && vp.H > 0 {
 				leftOffset := int32(math.Round(float64(vp.X) * scale))
 				topOffset := int32(math.Round(float64(vp.Y) * scale))
-				if leftOffset == 0 && topOffset == 0 {
-					targetX = origin.x
-					targetY = origin.y
-					targetW = rect[2]
-					targetH = rect[3]
-				} else {
-					targetX = origin.x + leftOffset
-					targetY = origin.y + topOffset
-					targetW = int32(math.Round(float64(vp.W) * scale))
-					targetH = int32(math.Round(float64(vp.H) * scale))
-					if targetX+targetW > origin.x+rect[2] {
-						targetW = origin.x + rect[2] - targetX
-					}
-					if targetY+targetH > origin.y+rect[3] {
-						targetH = origin.y + rect[3] - targetY
-					}
+				targetX = origin.x + leftOffset
+				targetY = origin.y + topOffset
+				targetW = int32(math.Round(float64(vp.W) * scale))
+				targetH = int32(math.Round(float64(vp.H) * scale))
+				if targetX+targetW > origin.x+rect[2] {
+					targetW = origin.x + rect[2] - targetX
+				}
+				if targetY+targetH > origin.y+rect[3] {
+					targetH = origin.y + rect[3] - targetY
+				}
+				if targetW < 0 {
+					targetW = 0
+				}
+				if targetH < 0 {
+					targetH = 0
 				}
 			}
 		}
@@ -584,14 +605,15 @@ func playerMpvOptions(host uintptr) [][2]string {
 
 func startMpvRenderer(string, uintptr, uintptr) (func(), error) { return nil, nil }
 
+const currentProcessPseudoHandle = ^uintptr(0)
+
 func readCBytes(address uintptr, size int) ([]byte, bool) {
 	if address == 0 || size <= 0 {
 		return nil, false
 	}
 	buffer := make([]byte, size)
 	var read uintptr
-	process, _ := syscall.GetCurrentProcess()
-	ok, _, _ := procReadProcessMemory.Call(uintptr(process), address,
+	ok, _, _ := procReadProcessMemory.Call(currentProcessPseudoHandle, address,
 		uintptr(unsafe.Pointer(&buffer[0])), uintptr(size), uintptr(unsafe.Pointer(&read)))
 	return buffer, ok != 0 && read == uintptr(size)
 }
@@ -635,7 +657,7 @@ func cString(ptr uintptr) string {
 		if !ok {
 			break
 		}
-		if end := strings.IndexByte(string(buffer), 0); end >= 0 {
+		if end := bytes.IndexByte(buffer, 0); end >= 0 {
 			result.Write(buffer[:end])
 			break
 		}

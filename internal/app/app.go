@@ -141,6 +141,7 @@ func (a *appState) view(c *ui.Context) {
 		a.syncHomeCarousel()
 	}
 	a.detailSynopsisDialog(c)
+	a.wasSecondary = secondary
 }
 
 func (a *appState) primaryPage(c *ui.Context) {
@@ -159,7 +160,11 @@ func (a *appState) primaryPage(c *ui.Context) {
 		main := ui.Box(c.Key("main-content")).Grow(1).FillHeight().MinWidth(0).Background(t.Background)
 		main.Children(func() {
 			ui.Column(c).Grow(1).FillHeight().Padding(0, movieMainHorizontalInset, 12, movieMainHorizontalInset).Children(func() {
-				ui.Column(c.Key(a.navigationKey())).Grow(1).FillHeight().Transition(pageTransition()).Children(func() {
+				content := ui.Column(c.Key(a.navigationKey())).Grow(1).FillHeight()
+				if !a.wasSecondary {
+					content.Transition(pageTransition())
+				}
+				content.Children(func() {
 					switch {
 					case strings.TrimSpace(a.query) != "":
 						a.libraryView(c)

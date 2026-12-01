@@ -113,6 +113,9 @@ func (a *appState) registerPlayerOverlayHooks() {
 		if a.playbackWindow() != window {
 			return
 		}
+		a.seekDragging = false
+		a.volumeDragging = false
+		a.setPlayerOverlaySeeking(false)
 		a.cancelPlayerFullscreen()
 		if a.player != nil {
 			a.player.HideSurface()
@@ -312,10 +315,11 @@ func (a *appState) showPlayerOverlay() {
 }
 
 func (a *appState) hidePlayerOverlay(returnFocus bool) {
+	a.overlayMu.Lock()
 	if a.playerOverlayWindow == nil || !a.playerOverlayVisible {
+		a.overlayMu.Unlock()
 		return
 	}
-	a.overlayMu.Lock()
 	a.playerOverlayVisible = false
 	a.overlayMu.Unlock()
 	if returnFocus {
@@ -326,7 +330,9 @@ func (a *appState) hidePlayerOverlay(returnFocus bool) {
 		a.playerOverlayAnimationStart = time.Time{}
 		a.overlayMu.Unlock()
 		a.playerOverlayWindow.Hide()
-		a.playerHeaderWindow.Hide()
+		if a.playerHeaderWindow != nil {
+			a.playerHeaderWindow.Hide()
+		}
 		if a.playerMenuWindow != nil {
 			a.playerMenuWindow.Hide()
 		}
@@ -396,7 +402,10 @@ func (a *appState) advancePlayerOverlayAnimation(c *ui.Context) {
 	}
 	if hide && a.playbackWindow() != nil {
 		a.playbackWindow().Update(func() {
-			if transition != a.playerOverlayTransition || a.playerOverlayVisible || a.playerOverlayWindow == nil {
+			a.overlayMu.Lock()
+			stale := transition != a.playerOverlayTransition || a.playerOverlayVisible || a.playerOverlayWindow == nil
+			a.overlayMu.Unlock()
+			if stale {
 				return
 			}
 			// Idle fading must not reactivate the application while the user is
@@ -404,7 +413,9 @@ func (a *appState) advancePlayerOverlayAnimation(c *ui.Context) {
 			// window actually had keyboard focus.
 			ownedFocus := a.playerOverlayHasFocus()
 			a.playerOverlayWindow.Hide()
-			a.playerHeaderWindow.Hide()
+			if a.playerHeaderWindow != nil {
+				a.playerHeaderWindow.Hide()
+			}
 			if a.playerMenuWindow != nil {
 				a.playerMenuWindow.Hide()
 			}
@@ -1016,7 +1027,7 @@ func (a *appState) playerShortcuts(c *ui.Context) {
 			} else if action == playerExitFull {
 				a.requestPlayerFullscreen(false, reduceMotion)
 			} else {
-				a.performPlayerAction(action)
+				a.performPlayerAction(action, reduceMotion)
 			}
 		})
 	}
@@ -1066,7 +1077,7 @@ func playerShortcutAction(mods ui.Modifiers, key ui.Key, fullscreen bool) player
 	}
 }
 
-func (a *appState) performPlayerAction(action playerAction) {
+func (a *appState) performPlayerAction(action playerAction, reduceMotion bool) {
 	switch action {
 	case playerTogglePause:
 		a.player.TogglePause()
@@ -1086,11 +1097,11 @@ func (a *appState) performPlayerAction(action playerAction) {
 		a.playback.Muted = !a.playback.Muted
 	case playerToggleFull:
 		if a.playbackWindow() != nil {
-			a.togglePlayerFullscreen(false)
+			a.togglePlayerFullscreen(reduceMotion)
 		}
 	case playerExitFull:
 		if a.playbackWindow() != nil {
-			a.requestPlayerFullscreen(false, false)
+			a.requestPlayerFullscreen(false, reduceMotion)
 		}
 	case playerReturn:
 		a.stopPlayback()

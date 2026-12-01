@@ -329,12 +329,9 @@ func (p *PosterLoader) loadPosterWithTint(request posterRequest) (*ui.Bitmap, in
 		cacheSource = request.key.Scope + "\x00" + cacheSource
 	}
 	path := posterSourcePath(p.diskDir, cacheSource)
-	if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < 30*24*time.Hour {
-		if data, err := os.ReadFile(path); err == nil {
-			if bitmap, size, tint, decodeErr := decodePosterWithTint(data, request.key.Width, request.key.Height); decodeErr == nil {
-				_ = os.Chtimes(path, time.Now(), time.Now())
-				return bitmap, size, tint, nil
-			}
+	if data, ok := p.readCachedPosterSource(path); ok {
+		if bitmap, size, tint, decodeErr := decodePosterWithTint(data, request.key.Width, request.key.Height); decodeErr == nil {
+			return bitmap, size, tint, nil
 		}
 	}
 	data, err := request.server.FetchImageContext(ctx, request.url)
@@ -353,6 +350,22 @@ func (p *PosterLoader) loadPosterWithTint(request posterRequest) (*ui.Bitmap, in
 	}
 	p.cachePosterSource(path, data)
 	return bitmap, size, tint, nil
+}
+
+func (p *PosterLoader) readCachedPosterSource(path string) ([]byte, bool) {
+	p.diskMu.Lock()
+	defer p.diskMu.Unlock()
+	info, err := os.Stat(path)
+	if err != nil || time.Since(info.ModTime()) >= 30*24*time.Hour {
+		return nil, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	now := time.Now()
+	_ = os.Chtimes(path, now, now)
+	return data, true
 }
 
 func posterSourcePath(dir, remoteURL string) string {

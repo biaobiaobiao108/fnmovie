@@ -1,6 +1,10 @@
 package app
 
-import "time"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 const catalogStateLimit = 8
 
@@ -31,6 +35,12 @@ func (a *appState) closeDetail() {
 	a.cancelDetailRequests()
 	a.detailRequest++
 	a.selected = nil
+	a.detailSynopsisOpen = false
+	a.castExpanded = false
+	a.detailList = ui.ListState{}
+	a.detailScroll = ui.ScrollState{}
+	a.detailSynopsisScroll = ui.ScrollState{}
+	a.seriesSeasonScroll = ui.ScrollState{}
 	a.seriesEpisodes, a.seriesEpisodeCache, a.seriesRootCast = nil, nil, nil
 	a.seriesEpisodeRequest++
 	a.seriesCastRequest++

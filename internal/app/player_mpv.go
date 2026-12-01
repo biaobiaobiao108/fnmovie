@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
@@ -36,40 +37,42 @@ type mpvAPI struct {
 	errorString     func(int32) uintptr
 }
 
-var mpvLoadOnce sync.Once
-var mpvLoaded *mpvAPI
-var mpvLoadErr error
+var (
+	mpvLoadMu sync.Mutex
+	mpvLoaded *mpvAPI
+)
 
 func loadMpvAPI(path string) (*mpvAPI, error) {
-	mpvLoadOnce.Do(func() {
-		lookup, closeLib, err := openMpvLibrary(path)
+	mpvLoadMu.Lock()
+	defer mpvLoadMu.Unlock()
+	if mpvLoaded != nil {
+		return mpvLoaded, nil
+	}
+	lookup, closeLib, err := openMpvLibrary(path)
+	if err != nil {
+		return nil, fmt.Errorf("加载 libmpv 失败：%w", err)
+	}
+	api := &mpvAPI{}
+	functions := []struct {
+		name string
+		fn   any
+	}{
+		{"mpv_create", &api.create}, {"mpv_set_option_string", &api.setOption}, {"mpv_initialize", &api.initialize},
+		{"mpv_command", &api.command}, {"mpv_wait_event", &api.waitEvent}, {"mpv_get_property", &api.getProperty},
+		{"mpv_command_async", &api.commandAsync}, {"mpv_observe_property", &api.observeProperty},
+		{"mpv_get_property_string", &api.getPropertyStr}, {"mpv_free", &api.free}, {"mpv_free_node_contents", &api.freeNode},
+		{"mpv_wakeup", &api.wakeup}, {"mpv_terminate_destroy", &api.terminate}, {"mpv_error_string", &api.errorString},
+	}
+	for _, function := range functions {
+		address, err := lookup(function.name)
 		if err != nil {
-			mpvLoadErr = fmt.Errorf("加载 libmpv 失败：%w", err)
-			return
+			closeLib()
+			return nil, fmt.Errorf("加载 libmpv 接口 %s 失败：%w", function.name, err)
 		}
-		api := &mpvAPI{}
-		functions := []struct {
-			name string
-			fn   any
-		}{
-			{"mpv_create", &api.create}, {"mpv_set_option_string", &api.setOption}, {"mpv_initialize", &api.initialize},
-			{"mpv_command", &api.command}, {"mpv_wait_event", &api.waitEvent}, {"mpv_get_property", &api.getProperty},
-			{"mpv_command_async", &api.commandAsync}, {"mpv_observe_property", &api.observeProperty},
-			{"mpv_get_property_string", &api.getPropertyStr}, {"mpv_free", &api.free}, {"mpv_free_node_contents", &api.freeNode},
-			{"mpv_wakeup", &api.wakeup}, {"mpv_terminate_destroy", &api.terminate}, {"mpv_error_string", &api.errorString},
-		}
-		for _, function := range functions {
-			address, err := lookup(function.name)
-			if err != nil {
-				mpvLoadErr = fmt.Errorf("加载 libmpv 接口 %s 失败：%w", function.name, err)
-				closeLib()
-				return
-			}
-			purego.RegisterFunc(function.fn, address)
-		}
-		mpvLoaded = api
-	})
-	return mpvLoaded, mpvLoadErr
+		purego.RegisterFunc(function.fn, address)
+	}
+	mpvLoaded = api
+	return mpvLoaded, nil
 }
 
 type mpvNode struct {
@@ -279,7 +282,9 @@ func (p *playerProcess) command(args ...any) int32 {
 	if p.api == nil || p.ctx == 0 {
 		return -20
 	}
-	return p.api.command(p.ctx, mpvCommandArgs(args))
+	return callMpvCommandArgs(args, func(argv **byte) int32 {
+		return p.api.command(p.ctx, argv)
+	})
 }
 
 func (p *playerProcess) queueCommand(args ...any) {
@@ -321,16 +326,23 @@ func (p *playerProcess) runCommands() {
 	}
 }
 
-func mpvCommandArgs(args []any) **byte {
+func callMpvCommandArgs(args []any, fn func(**byte) int32) int32 {
 	ptrs := make([]*byte, len(args)+1)
+	var pinner runtime.Pinner
+	defer pinner.Unpin()
+	pinner.Pin(&ptrs[0])
 	for i, arg := range args {
 		value := fmt.Sprint(arg)
 		if i == 0 && value == "set_property" {
 			value = "set"
 		}
-		ptrs[i], _ = syscall.BytePtrFromString(value)
+		ptr, _ := syscall.BytePtrFromString(value)
+		if ptr != nil {
+			pinner.Pin(ptr)
+		}
+		ptrs[i] = ptr
 	}
-	return &ptrs[0]
+	return fn(&ptrs[0])
 }
 
 func (p *playerProcess) seekTo(seconds float64) (uint64, error) {
@@ -345,12 +357,10 @@ func (p *playerProcess) seekTo(seconds float64) (uint64, error) {
 	p.state.SeekError = ""
 	p.state.SeekAcknowledgedAt = time.Time{}
 	p.stateMu.Unlock()
-	args := []string{"seek", strconv.FormatFloat(seconds, 'f', 3, 64), "absolute"}
-	ptrs := make([]*byte, len(args)+1)
-	for i, arg := range args {
-		ptrs[i], _ = syscall.BytePtrFromString(arg)
-	}
-	code := p.api.commandAsync(p.ctx, request, &ptrs[0])
+	args := []any{"seek", strconv.FormatFloat(seconds, 'f', 3, 64), "absolute"}
+	code := callMpvCommandArgs(args, func(argv **byte) int32 {
+		return p.api.commandAsync(p.ctx, request, argv)
+	})
 	if code < 0 {
 		return request, fmt.Errorf("%s", mpvError(p.api, code))
 	}
@@ -654,7 +664,9 @@ func (p *playerProcess) stop() {
 			p.releaseRender()
 			p.releaseRender = nil
 		}
-		p.api.commandAsync(p.ctx, 0, mpvCommandArgs([]any{"quit"}))
+		callMpvCommandArgs([]any{"quit"}, func(argv **byte) int32 {
+			return p.api.commandAsync(p.ctx, 0, argv)
+		})
 		p.api.wakeup(p.ctx)
 		if p.events != nil {
 			select {

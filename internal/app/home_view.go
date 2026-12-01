@@ -182,10 +182,12 @@ func (a *appState) homeCarouselSized(c *ui.Context, height float32) {
 		fade = max(float32(0), min(float32(1), float32(c.Now().Sub(a.home.HeroChangedAt))/float32(homeHeroFadeDuration)))
 	}
 	hero.Children(func() {
-		if fade < 1 && a.home.HeroPrevious >= 0 && a.home.HeroPrevious < len(a.home.Heroes) && a.home.HeroPrevious != index {
-			previous := a.home.Heroes[a.home.HeroPrevious]
-			if image := a.homeHeroImage(previous, int(contentWidth)); image != nil {
-				ui.Image(c, image).Absolute().Top(0).Left(0).Fill().Fit(ui.Cover)
+		if fade < 1 {
+			if a.home.HeroPrevious >= 0 && a.home.HeroPrevious < len(a.home.Heroes) && a.home.HeroPrevious != index {
+				previous := a.home.Heroes[a.home.HeroPrevious]
+				if image := a.homeHeroImage(previous, int(contentWidth)); image != nil {
+					ui.Image(c, image).Absolute().Top(0).Left(0).Fill().Fit(ui.Cover)
+				}
 			}
 			c.AnimationFrame()
 		}

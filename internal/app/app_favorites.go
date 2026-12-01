@@ -1,7 +1,13 @@
 package app
 
+import "context"
+
 func (a *appState) toggleFavorite(item MediaItem) {
 	if a.server == nil || a.favoritePending[item.ID] {
+		return
+	}
+	window := a.window
+	if window == nil {
 		return
 	}
 	server := a.server
@@ -9,12 +15,10 @@ func (a *appState) toggleFavorite(item MediaItem) {
 		a.favoritePending = map[string]bool{}
 	}
 	a.favoritePending[item.ID] = true
-	if a.window != nil {
-		a.window.Invalidate()
-	}
+	window.Invalidate()
 	go func() {
-		if err := server.ToggleFavorite(item); err != nil {
-			a.window.Update(func() {
+		if err := server.ToggleFavoriteContext(context.Background(), item); err != nil {
+			window.Update(func() {
 				if a.server != server {
 					return
 				}
@@ -23,7 +27,7 @@ func (a *appState) toggleFavorite(item MediaItem) {
 			})
 			return
 		}
-		a.window.Update(func() {
+		window.Update(func() {
 			if a.server != server {
 				return
 			}
@@ -43,7 +47,7 @@ func (a *appState) toggleFavorite(item MediaItem) {
 			if state := a.catalogs[a.currentCatalogKey()]; state != nil {
 				state.Refreshed = false
 			}
-			a.window.Invalidate()
+			window.Invalidate()
 		})
 	}()
 }

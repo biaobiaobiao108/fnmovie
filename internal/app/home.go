@@ -155,9 +155,16 @@ func (a *appState) loadContinueWatching(force bool) {
 	a.home.ContinueUpdatedAt = time.Time{}
 	warm := len(a.home.Continue) > 0
 	server, generation, request := a.server, a.home.Generation, a.home.ContinueRequest
+	window := a.window
+	if window == nil {
+		cancel()
+		a.home.ContinueCancel = nil
+		a.home.ContinueLoading = false
+		return
+	}
 	go func() {
 		items, err := server.ContinueWatchingProgressContext(ctx, func(partial []ContinueWatchingItem) {
-			a.window.Update(func() {
+			window.Update(func() {
 				if ctx.Err() != nil || a.server != server || a.home.Generation != generation || a.home.ContinueRequest != request || a.home.Closed {
 					return
 				}
@@ -177,7 +184,7 @@ func (a *appState) loadContinueWatching(force bool) {
 				}
 			})
 		})
-		a.window.Update(func() {
+		window.Update(func() {
 			defer cancel()
 			if ctx.Err() != nil || a.server != server || a.home.Generation != generation || a.home.ContinueRequest != request || a.home.Closed {
 				return
@@ -295,9 +302,10 @@ func (a *appState) openContinueDetail(record ContinueWatchingItem) {
 	a.home.ContinueDetailErr = ""
 	a.home.ContinueDetailRecord = record
 	server, generation, request := a.server, a.home.Generation, a.home.DetailRequest
+	window := a.window
 	go func() {
 		item, err := server.ContinueWatchingDetailContext(ctx, record)
-		a.window.Update(func() {
+		window.Update(func() {
 			defer cancel()
 			if ctx.Err() != nil || a.server != server || a.home.Generation != generation || a.home.DetailRequest != request || a.home.Closed || a.section != "home" || a.selected != nil || a.selectedPerson != nil {
 				return

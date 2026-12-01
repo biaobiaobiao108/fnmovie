@@ -41,3 +41,9 @@ jobs:
 
       - name: Vet MyGo UI
         run: go tool mygo vet .
+
+      - name: Test and vet mygooverlay
+        working-directory: internal/mygooverlay
+        run: |
+          go test ./...
+          go vet ./...

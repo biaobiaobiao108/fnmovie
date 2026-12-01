@@ -43,6 +43,7 @@ type navigationUIState struct {
 	sidebarList      ui.ListState
 	sidebarScroll    ui.ScrollState
 	selectedTab      int
+	wasSecondary     bool
 }
 
 type sessionUIState struct {
@@ -75,6 +76,7 @@ type detailUIState struct {
 	detailList            ui.ListState
 	detailScroll          ui.ScrollState
 	detailSynopsisScroll  ui.ScrollState
+	seriesSeasonScroll    ui.ScrollState
 	detailSynopsisOpen    bool
 	castExpanded          bool
 	selected              *MediaItem
@@ -144,6 +146,7 @@ type playbackUIState struct {
 	volumeDragging               bool
 	playbackLoading              bool
 	playbackLoadingID            string
+	playbackLoadingSeriesID      string
 	playbackLoadingTitle         string
 	playbackFailedID             string
 	playbackCancel               context.CancelFunc
@@ -151,6 +154,12 @@ type playbackUIState struct {
 	playbackTrackCancel          context.CancelFunc
 	playbackProgressReporter     *playbackProgressReporter
 	playbackProgressSession      *playbackProgressSession
+	pendingPlaybackDisposals     []pendingPlaybackDisposal
+}
+
+type pendingPlaybackDisposal struct {
+	player *Player
+	window *mygo.Window
 }
 
 type playerOverlayShape struct {

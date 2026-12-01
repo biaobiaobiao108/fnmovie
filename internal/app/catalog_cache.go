@@ -74,9 +74,10 @@ const (
 )
 
 type CatalogCache struct {
-	mu   sync.Mutex
-	path string
-	data catalogDisk
+	mu     sync.Mutex
+	saveMu sync.Mutex
+	path   string
+	data   catalogDisk
 }
 
 func catalogPageExhausted(pageCount, loadedCount, total, pageSize int) bool {
@@ -131,6 +132,9 @@ func migrateCatalogDisk(data *catalogDisk) {
 		data.Libraries = map[string][]MediaLibrary{}
 		data.Pages = map[string]CatalogPage{}
 		data.Details = map[string]MediaItem{}
+		data.HomeHeroes = map[string]HomeHeroesCache{}
+		data.HomeContinue = map[string]HomeContinueCache{}
+		data.Usage = map[string]time.Time{}
 		data.Version = catalogCacheVersion
 	}
 	if data.Pages == nil {
@@ -285,13 +289,14 @@ func (c *CatalogCache) HomeHeroes(serverURL string, libraries []MediaLibrary, us
 
 func (c *CatalogCache) SetHomeHeroes(serverURL string, libraries []MediaLibrary, items []MediaItem, username ...string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.ensureUsageLocked()
 	key := homeHeroesCacheKey(serverURL, libraries, username...)
 	c.data.HomeHeroes[key] = HomeHeroesCache{Items: cloneHomeHeroes(items), UpdatedAt: time.Now()}
 	recordCatalogWrite(c.data.Usage, "home-heroes", key)
 	trimCatalogEntries(c.data.HomeHeroes, c.data.Usage, "home-heroes", catalogMaxHomeScopes)
-	c.saveAndLogLocked()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	c.saveAndLogSnapshot(snapshot)
 }
 
 func (c *CatalogCache) HomeContinue(serverURL string, username ...string) ([]ContinueWatchingItem, bool) {
@@ -303,13 +308,14 @@ func (c *CatalogCache) HomeContinue(serverURL string, username ...string) ([]Con
 
 func (c *CatalogCache) SetHomeContinue(serverURL string, items []ContinueWatchingItem, username ...string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.ensureUsageLocked()
 	key := catalogServerKey(serverURL, username...)
 	c.data.HomeContinue[key] = HomeContinueCache{Items: cloneHomeContinue(items), UpdatedAt: time.Now()}
 	recordCatalogWrite(c.data.Usage, "home-continue", key)
 	trimCatalogEntries(c.data.HomeContinue, c.data.Usage, "home-continue", catalogMaxHomeScopes)
-	c.saveAndLogLocked()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	c.saveAndLogSnapshot(snapshot)
 }
 
 func (c *CatalogCache) Libraries(serverURL string, username ...string) []MediaLibrary {
@@ -320,51 +326,57 @@ func (c *CatalogCache) Libraries(serverURL string, username ...string) []MediaLi
 
 func (c *CatalogCache) SetLibraries(serverURL string, libraries []MediaLibrary, username ...string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.ensureUsageLocked()
 	key := catalogServerKey(serverURL, username...)
 	c.data.Libraries[key] = append([]MediaLibrary(nil), libraries...)
 	recordCatalogWrite(c.data.Usage, "libraries", key)
 	trimCatalogEntries(c.data.Libraries, c.data.Usage, "libraries", catalogMaxLibrarySets)
-	c.saveAndLogLocked()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	c.saveAndLogSnapshot(snapshot)
 }
 
 func (c *CatalogCache) Page(serverURL, libraryID string, username ...string) (CatalogPage, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	page, ok := c.data.Pages[catalogPageKey(serverURL, libraryID, username...)]
-	page.Items = append([]MediaItem(nil), page.Items...)
+	page.Items = cloneHomeProgress(page.Items)
 	return page, ok
 }
 
 func (c *CatalogCache) SetPage(serverURL, libraryID string, page CatalogPage, username ...string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.ensureUsageLocked()
-	page.Items = append([]MediaItem(nil), page.Items...)
+	page.Items = cloneHomeProgress(page.Items)
 	page.UpdatedAt = time.Now()
-	c.data.Pages[catalogPageKey(serverURL, libraryID, username...)] = page
 	key := catalogPageKey(serverURL, libraryID, username...)
+	c.data.Pages[key] = page
 	recordCatalogWrite(c.data.Usage, "pages", key)
 	trimCatalogEntries(c.data.Pages, c.data.Usage, "pages", catalogMaxPages)
-	c.saveAndLogLocked()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	c.saveAndLogSnapshot(snapshot)
 }
 
 func (c *CatalogCache) Detail(serverURL, itemID string, username ...string) (MediaItem, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	item, ok := c.data.Details[catalogServerKey(serverURL, username...)+":"+itemID]
-	return item, ok
+	if !ok {
+		return MediaItem{}, false
+	}
+	return cloneHomeProgress([]MediaItem{item})[0], true
 }
 
 func (c *CatalogCache) SetDetail(serverURL string, item MediaItem, username ...string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if item.ID == "" {
 		return
 	}
+	c.mu.Lock()
 	c.setDetailLocked(serverURL, item, username...)
-	c.saveAndLogLocked()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	c.saveAndLogSnapshot(snapshot)
 }
 
 // SetDetailAsync updates the in-memory cache immediately and persists it in a
@@ -379,9 +391,10 @@ func (c *CatalogCache) SetDetailAsync(serverURL string, item MediaItem, username
 	}
 	c.mu.Lock()
 	c.setDetailLocked(serverURL, item, username...)
+	snapshot := c.snapshotLocked()
 	c.mu.Unlock()
 	go func() {
-		err := c.save()
+		err := c.saveSnapshot(snapshot)
 		if err != nil {
 			log.Printf("fnmovie: save catalog cache after detail update: %v", err)
 		}
@@ -400,29 +413,59 @@ func (c *CatalogCache) setDetailLocked(serverURL string, item MediaItem, usernam
 		c.data.Details = map[string]MediaItem{}
 	}
 	key := catalogServerKey(serverURL, username...) + ":" + item.ID
-	c.data.Details[key] = item
+	c.data.Details[key] = cloneHomeProgress([]MediaItem{item})[0]
 	recordCatalogWrite(c.data.Usage, "details", key)
 	trimCatalogEntries(c.data.Details, c.data.Usage, "details", catalogMaxDetails)
 }
 
-func (c *CatalogCache) save() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.saveLocked()
+func (c *CatalogCache) snapshotLocked() catalogDisk {
+	snapshot := newCatalogDisk()
+	snapshot.Version = catalogCacheVersion
+	for k, libs := range c.data.Libraries {
+		snapshot.Libraries[k] = append([]MediaLibrary(nil), libs...)
+	}
+	for k, page := range c.data.Pages {
+		page.Items = cloneHomeProgress(page.Items)
+		snapshot.Pages[k] = page
+	}
+	for k, item := range c.data.Details {
+		snapshot.Details[k] = cloneHomeProgress([]MediaItem{item})[0]
+	}
+	for k, heroes := range c.data.HomeHeroes {
+		heroes.Items = cloneHomeHeroes(heroes.Items)
+		snapshot.HomeHeroes[k] = heroes
+	}
+	for k, cont := range c.data.HomeContinue {
+		cont.Items = cloneHomeContinue(cont.Items)
+		snapshot.HomeContinue[k] = cont
+	}
+	for k, at := range c.data.Usage {
+		snapshot.Usage[k] = at
+	}
+	return snapshot
 }
 
-func (c *CatalogCache) saveAndLogLocked() {
-	if err := c.saveLocked(); err != nil {
+func (c *CatalogCache) save() error {
+	c.mu.Lock()
+	snapshot := c.snapshotLocked()
+	c.mu.Unlock()
+	return c.saveSnapshot(snapshot)
+}
+
+func (c *CatalogCache) saveAndLogSnapshot(snapshot catalogDisk) {
+	if err := c.saveSnapshot(snapshot); err != nil {
 		log.Printf("fnmovie: save catalog cache: %v", err)
 	}
 }
 
-func (c *CatalogCache) saveLocked() error {
+func (c *CatalogCache) saveSnapshot(snapshot catalogDisk) error {
 	if c.path == "" {
 		return nil
 	}
-	c.data.Version = catalogCacheVersion
-	data, err := catalogDiskWithinByteBudget(&c.data, catalogCacheMaxBytes)
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	snapshot.Version = catalogCacheVersion
+	data, err := catalogDiskWithinByteBudget(&snapshot, catalogCacheMaxBytes)
 	if err != nil {
 		return fmt.Errorf("encode catalog cache: %w", err)
 	}

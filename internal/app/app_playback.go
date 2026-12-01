@@ -21,8 +21,16 @@ func (a *appState) startPlayback(item MediaItem) {
 	a.playbackCancel = cancel
 	a.playbackLoading = true
 	a.playbackLoadingID = item.ID
+	if a.selected != nil && a.selected.IsSeries {
+		a.playbackLoadingSeriesID = a.selected.ID
+	} else {
+		a.playbackLoadingSeriesID = item.SeriesID
+	}
 	a.playbackLoadingTitle = item.Title
 	a.playbackFailedID = ""
+	if a.posters != nil {
+		a.posters.SetPlayback(true)
+	}
 	if a.window != nil {
 		a.window.Invalidate()
 	}
@@ -109,6 +117,7 @@ func (a *appState) startPlayerWindow(ctx context.Context, requestID uint64, serv
 }
 
 func (a *appState) finishPlayerStartup(ctx context.Context, requestID uint64, server *Server, item MediaItem, stream PlaybackResult, proxy *PlaybackProxy, player *Player, window *mygo.Window, startErr error) {
+	a.removePendingPlaybackDisposal(player)
 	if ctx.Err() != nil || a.server != server || a.playbackRequest != requestID || a.playerWindow != window {
 		proxy.Close()
 		if a.playerWindow == window {
@@ -116,6 +125,9 @@ func (a *appState) finishPlayerStartup(ctx context.Context, requestID uint64, se
 			a.detachPlayerWindow()
 		}
 		disposePlaybackPlayer(player, window)
+		if !a.playback.Active && !a.playbackLoading && a.posters != nil {
+			a.posters.SetPlayback(false)
+		}
 		return
 	}
 	if startErr != nil {
@@ -181,6 +193,7 @@ func (a *appState) failPlayerStartup(requestID uint64, player *Player, proxy *Pl
 func (a *appState) clearPlaybackLoadingState() {
 	a.playbackLoading = false
 	a.playbackLoadingID = ""
+	a.playbackLoadingSeriesID = ""
 	a.playbackLoadingTitle = ""
 	a.playbackCancel = nil
 }
@@ -188,6 +201,9 @@ func (a *appState) clearPlaybackLoadingState() {
 func (a *appState) failPlaybackAttempt() {
 	a.playbackFailedID = a.playbackLoadingID
 	a.clearPlaybackLoadingState()
+	if !a.playback.Active && a.posters != nil {
+		a.posters.SetPlayback(false)
+	}
 }
 
 func (a *appState) cancelPlaybackLoading() {
@@ -200,12 +216,39 @@ func (a *appState) cancelPlaybackLoading() {
 		// The startup worker still owns libmpv. Hide the window now and let
 		// finishPlayerStartup release its HWND after stopping libmpv.
 		window := a.detachPlayerWindow()
-		window.Hide()
+		if window != nil {
+			window.Hide()
+		}
+		a.pendingPlaybackDisposals = append(a.pendingPlaybackDisposals, pendingPlaybackDisposal{
+			player: player,
+			window: window,
+		})
+		a.playbackLoadingPlayer = nil
 		a.player = NewPlayer()
 	}
 	a.clearPlaybackLoadingState()
+	if !a.playback.Active && a.posters != nil {
+		a.posters.SetPlayback(false)
+	}
 	if a.window != nil {
 		a.window.Invalidate()
+	}
+}
+
+func (a *appState) removePendingPlaybackDisposal(player *Player) {
+	for i, pending := range a.pendingPlaybackDisposals {
+		if pending.player == player {
+			a.pendingPlaybackDisposals = append(a.pendingPlaybackDisposals[:i], a.pendingPlaybackDisposals[i+1:]...)
+			return
+		}
+	}
+}
+
+func (a *appState) drainPendingPlaybackDisposals() {
+	pending := a.pendingPlaybackDisposals
+	a.pendingPlaybackDisposals = nil
+	for _, entry := range pending {
+		disposePlaybackPlayer(entry.player, entry.window)
 	}
 }
 
@@ -318,6 +361,7 @@ func (a *appState) finishPlaybackProgress(server *Server, item *MediaItem, posit
 
 func (a *appState) stopPlaybackAndWait(ctx context.Context) {
 	server, item, position, duration, progress := a.closePlayer(false)
+	a.drainPendingPlaybackDisposals()
 	var done <-chan error
 	if server != nil && item != nil {
 		if progress == nil {
@@ -367,6 +411,9 @@ func (a *appState) closePlayer(keepWindow bool) (*Server, *MediaItem, float64, f
 	a.playerProxy = nil
 	a.playingItem = nil
 	a.playback = PlaybackState{}
+	if a.posters != nil {
+		a.posters.SetPlayback(false)
+	}
 	a.syncWindowTitle()
 	return server, item, position, duration, progress
 }

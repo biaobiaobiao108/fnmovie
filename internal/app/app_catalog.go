@@ -81,6 +81,10 @@ func (a *appState) currentCatalogLoading() bool {
 }
 
 func (a *appState) fetchCatalogPage(ctx context.Context, key string, server *Server, serverURL, libraryID, mediaType, query string, page int, first bool) {
+	window := a.window
+	if window == nil {
+		return
+	}
 	username := a.settings.Username
 	go func() {
 		var refreshedCredential *Credential
@@ -104,7 +108,7 @@ func (a *appState) fetchCatalogPage(ctx context.Context, key string, server *Ser
 		if ctx.Err() != nil {
 			return
 		}
-		a.window.Update(func() {
+		window.Update(func() {
 			if a.server != server {
 				return
 			}
@@ -149,9 +153,10 @@ func (a *appState) fetchCatalogPage(ctx context.Context, key string, server *Ser
 			state.UpdatedAt = time.Now()
 			state.Refreshed = true
 			state.Err = ""
-			if first && query == "" {
-				pageItems := append([]MediaItem(nil), state.Items...)
-				go a.catalogCache.SetPage(serverURL, catalogCacheScope(libraryID, mediaType), CatalogPage{Items: pageItems, Total: total}, username)
+			if first && query == "" && a.catalogCache != nil {
+				pageItems := cloneHomeProgress(state.Items)
+				cache := a.catalogCache
+				go cache.SetPage(serverURL, catalogCacheScope(libraryID, mediaType), CatalogPage{Items: pageItems, Total: total}, username)
 			}
 			if key == a.currentCatalogKey() {
 				a.items = state.Items

@@ -74,13 +74,16 @@ func createPlayerSurface(parent uintptr) (uintptr, error) {
 		return 0, errors.New("找不到播放器窗口的内容视图")
 	}
 	playerViewClassOnce.Do(func() {
+		mouseDownSel := objc.RegisterName("mouseDown:")
 		playerViewClass, playerViewClassError = objc.RegisterClass("FnMovieOpenGLView", objc.GetClass("NSOpenGLView"), nil, nil, []objc.MethodDef{
-			{Cmd: objc.RegisterName("mouseDown:"), Fn: func(view objc.ID, _ objc.SEL, event objc.ID) {
+			{Cmd: mouseDownSel, Fn: func(view objc.ID, _ objc.SEL, event objc.ID) {
 				if objc.Send[int64](event, objc.RegisterName("clickCount")) == 2 {
 					if action := playerViewActions[uintptr(view)]; action != nil {
 						action()
 					}
+					return
 				}
+				view.SendSuper(mouseDownSel, event)
 			}},
 		})
 	})

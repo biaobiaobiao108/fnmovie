@@ -31,6 +31,9 @@ jobs:
       - name: Vet application
         run: go vet ./...
 
+      - name: Vet MyGo UI
+        run: go tool mygo vet .
+
       - name: Build application with UTF-8 installer source
         shell: pwsh
         run: ./scripts/build-windows.ps1
@@ -92,6 +95,9 @@ jobs:
 
       - name: Vet application
         run: go vet ./...
+
+      - name: Vet MyGo UI
+        run: go tool mygo vet .
 
       - name: Build and verify disk image
         run: bash scripts/build-macos.sh

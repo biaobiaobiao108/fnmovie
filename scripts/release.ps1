@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
     [ValidateSet('patch', 'minor', 'major')]
@@ -204,7 +204,7 @@ try {
         }
         Write-ReleaseMessage '' "推送标签 $currentTag…" Blue
         Invoke-Git -GitArgs @('push', $remote, "refs/tags/$currentTag") | Out-Null
-        Write-ReleaseMessage '' "$currentTag 已发布，GitHub Actions 将自动构建 Windows amd64 程序并创建 Release。" Green Green
+        Write-ReleaseMessage '' "$currentTag 已发布，GitHub Actions 将自动构建 Windows amd64 和 macOS arm64 程序并创建 Release。" Green Green
         return
     }
 
@@ -273,7 +273,7 @@ try {
         throw "$nextTag 已在本地提交并创建标签，但推送失败。再次运行 'fnmovie $Level' 可继续发布；也可以手动推送分支和标签。$($_.Exception.Message)"
     }
 
-    Write-ReleaseMessage '' "$nextTag 已推送，GitHub Actions 将自动构建 Windows amd64 程序并创建 Release。" Green Green
+    Write-ReleaseMessage '' "$nextTag 已推送，GitHub Actions 将自动构建 Windows amd64 和 macOS arm64 程序并创建 Release。" Green Green
 } finally {
     Pop-Location
 }

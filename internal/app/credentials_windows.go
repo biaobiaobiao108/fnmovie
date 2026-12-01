@@ -61,7 +61,7 @@ func WriteCredential(server string, credential Credential) error {
 	if err != nil {
 		return err
 	}
-	if len(blob) > 5120 {
+	if len(blob) > 2560 {
 		return fmt.Errorf("登录凭据长度超出 Windows 凭据管理器限制")
 	}
 	entry := windowsCredential{

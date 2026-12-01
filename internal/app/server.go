@@ -1206,14 +1206,18 @@ func qualityBitrate(quality map[string]any) float64 {
 }
 
 func (s *Server) ToggleFavorite(item MediaItem) error {
+	return s.ToggleFavoriteContext(context.Background(), item)
+}
+
+func (s *Server) ToggleFavoriteContext(ctx context.Context, item MediaItem) error {
 	body := struct {
 		ItemGuid string `json:"item_guid"`
 	}{item.ID}
 	var response any
 	if item.Favorite {
-		return s.request("DELETE", "v1", "item/favorite", body, &response, s.tokenValue())
+		return s.requestContext(ctx, "DELETE", "v1", "item/favorite", body, &response, s.tokenValue())
 	}
-	return s.request("PUT", "v1", "item/favorite", body, &response, s.tokenValue())
+	return s.requestContext(ctx, "PUT", "v1", "item/favorite", body, &response, s.tokenValue())
 }
 
 func (s *Server) UpdateProgress(itemGuid, mediaGuid string, position, duration float64) error {
@@ -1353,7 +1357,8 @@ func (s *Server) requestContext(ctx context.Context, method, version, route stri
 		return fmt.Errorf("连接服务器失败：%w", err)
 	}
 	defer resp.Body.Close()
-	if resp.Request != nil && resp.Request.URL != nil && (token == "" || sameOrigin(req.URL, resp.Request.URL)) {
+	if resp.Request != nil && resp.Request.URL != nil &&
+		(sameOrigin(req.URL, resp.Request.URL) || (token == "" && strings.EqualFold(req.URL.Hostname(), resp.Request.URL.Hostname()))) {
 		if apiIndex := strings.Index(resp.Request.URL.Path, "/api/"); apiIndex >= 0 {
 			resolvedBase := *resp.Request.URL
 			resolvedBase.Path = strings.TrimRight(resp.Request.URL.Path[:apiIndex], "/")

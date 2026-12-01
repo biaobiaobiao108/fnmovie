@@ -18,7 +18,6 @@ try {
     if (-not $compiler) {
         # MyGo downloads its verified NSIS distribution on a fresh machine.
         go tool mygo build -platform windows/amd64 -o out\fnmovie-20261007
-        if ($LASTEXITCODE -eq 0) { return }
         $compiler = Find-NsisCompiler
         if (-not $compiler) { throw 'MyGo could not prepare the NSIS compiler.' }
     }
@@ -56,6 +55,9 @@ func main() {
     } finally {
         $env:PATH = $previousPath
         $env:FNMOVIE_NSIS_COMPILER = $previousCompiler
+        if (Test-Path -LiteralPath $shimDir) {
+            Remove-Item -LiteralPath $shimDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 } finally {
     Pop-Location

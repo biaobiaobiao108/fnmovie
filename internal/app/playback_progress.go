@@ -175,13 +175,18 @@ func (r *playbackProgressReporter) enqueueFinal(report playbackProgressReport) b
 	}
 	// Once the session is closed, queued snapshots are stale; replacing them
 	// with its final position also keeps shutdown from waiting on old updates.
+	prevLen := len(r.queue)
 	kept := r.queue[:0]
 	for _, queued := range r.queue {
 		if queued.session != report.session || queued.done != nil || queued.barrier {
 			kept = append(kept, queued)
 		}
 	}
-	r.queue = append(kept, report)
+	kept = append(kept, report)
+	if len(kept) < prevLen {
+		clear(r.queue[len(kept):prevLen])
+	}
+	r.queue = kept
 	r.wake.Signal()
 	return true
 }

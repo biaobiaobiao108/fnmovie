@@ -70,17 +70,27 @@ func (a *appState) detailView(c *ui.Context, item MediaItem) {
 				if len(item.Sources) > 0 {
 					ui.Column(c).Gap(12).Children(func() {
 						ui.Text(c, "可播放版本").FontSize(17).Bold()
-						for _, source := range item.Sources {
-							ui.Row(c).Gap(12).Padding(14, 16).Radius(12).Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
+						for idx, source := range item.Sources {
+							ui.Row(c.Key(fmt.Sprintf("movie-source-row-%d:%s", idx, source.Name))).Gap(12).Padding(14, 16).Radius(12).Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center).Children(func() {
 								ui.Column(c).Grow(1).Gap(3).Children(func() {
 									ui.Text(c, source.Name).FontSize(14).Bold()
 									if source.Quality != "" {
 										ui.Text(c, source.Quality).FontSize(12).TextColor(t.TextMuted)
 									}
 								})
+								btnKey := fmt.Sprintf("movie-source-%d:%s", idx, source.Name)
 								if a.playbackLoading && a.playbackLoadingID == item.ID {
-									ui.Spinner(c).FontSize(12)
-								} else if actionButton(c, "播放").Clicked() {
+									button := actionButton(c.Key(btnKey), "").Label("取消准备播放")
+									button.Children(func() {
+										ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+											ui.Spinner(c).Size(12, 12)
+											ui.Text(c, "正在准备播放…").FontSize(12)
+										})
+									})
+									if button.Clicked() {
+										a.cancelPlaybackLoading()
+									}
+								} else if actionButton(c.Key(btnKey), "播放").Clicked() {
 									a.startPlayback(item)
 								}
 							})
@@ -152,13 +162,14 @@ func (a *appState) seriesDetailView(c *ui.Context, item MediaItem) {
 						}
 					})
 					if len(item.Seasons) > 0 {
-						ui.ScrollHorizontal(c).Height(40).Gap(8).Children(func() {
-							for _, season := range item.Seasons {
+						ui.ScrollHorizontal(c.Key("series-seasons:" + item.ID)).TrackScroll(&a.seriesSeasonScroll).Height(40).Gap(8).Children(func() {
+							for idx, season := range item.Seasons {
 								label := season.Title
 								if strings.TrimSpace(label) == "" {
 									label = fmt.Sprintf("第%d季", season.Number)
 								}
-								button := actionButton(c, label).Padding(8, 14).BorderWidth(1).Radius(999)
+								seasonKey := fmt.Sprintf("season-%d:%s", idx, season.ID)
+								button := actionButton(c.Key(seasonKey), label).Padding(8, 14).BorderWidth(1).Radius(999)
 								if a.selectedSeasonID == season.ID {
 									button.Background(t.Accent).BorderColor(t.Accent).TextColor(t.AccentText)
 								} else {
@@ -265,7 +276,7 @@ func (a *appState) detailPosterActions(c *ui.Context, item MediaItem) {
 					playItem = a.seriesEpisodes[0]
 				}
 			}
-			loading := a.playbackLoading && a.playbackLoadingID == playItem.ID
+			loading := a.playbackLoading && (a.playbackLoadingID == playItem.ID || (item.IsSeries && item.ID != "" && a.playbackLoadingSeriesID == item.ID))
 			if loading {
 				button := detailPlayButton(c, "").Label("取消准备播放")
 				button.Children(func() {
@@ -460,11 +471,14 @@ func (a *appState) castSection(c *ui.Context, item MediaItem) {
 			return
 		}
 		ui.Row(c).FillWidth().Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-			for _, person := range item.Cast[:visible] {
+			for idx, person := range item.Cast[:visible] {
 				p := person
-				btn := actionButton(c, "").Width(120).Padding(8, 8).Radius(12).BorderWidth(0).
-					Background(ui.Color{}).Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond}).
-					Label("查看 " + p.Name + " 的作品")
+				castKey := "cast-" + p.ID
+				if p.ID == "" {
+					castKey = fmt.Sprintf("cast-%d-%s", idx, p.Name)
+				}
+				btn := actionButton(c.Key(castKey), "").Width(120).Padding(8, 8).Radius(12).BorderWidth(0).
+					Background(ui.Color{}).Label("查看 " + p.Name + " 的作品")
 				if btn.Hovered() {
 					btn.Background(t.SurfaceHover)
 				}
@@ -589,51 +603,28 @@ func (a *appState) personView(c *ui.Context, person CastMember) {
 				ui.Text(c, "在当前影视库中没有找到该演职人员的作品。").FontSize(13).TextColor(t.TextMuted).Padding(20, 0)
 			default:
 				items := a.personItems
+				windowWidth, _ := c.Size()
+				gridColumns := max(1, int((windowWidth-112)/152))
 				grid := ui.GridView(c, &a.personGrid, len(items), 150, 286, func(i int) {
 					if i >= len(items) {
 						return
 					}
 					item := items[i]
-					card := actionButton(c.Key("person-"+item.ID), "").Padding(0).BorderWidth(0).
-						Background(ui.Color{}).TextColor(t.Text).Label("查看 " + item.Title + " 详情")
-					card.Children(func() {
-						ui.Column(c).Width(150).Gap(6).AlignItems(ui.Start).Children(func() {
-							cover := ui.Box(c).Size(150, 225).Radius(10).Clip().Border(1, t.Border)
-							cover.Children(func() {
-								poster := a.imageFor(item, 150, 225)
-								if poster != nil {
-									ui.Image(c, poster).Size(150, 225).Fit(ui.Cover)
-								} else {
-									ui.Box(c).Size(150, 225).Background(t.Surface).Center().Children(func() {
-										initial := "影"
-										if runes := []rune(item.Title); len(runes) > 0 {
-											initial = string(runes[:1])
-										}
-										ui.Text(c, initial).FontSize(32).Bold().TextColor(movieColors.placeholderText)
-									})
-								}
-								if item.Rating != "" && item.Rating != "0" && item.Rating != "0.0" {
-									ui.Text(c, "★ "+item.Rating).Absolute().Top(8).Right(8).Padding(3, 7).Radius(6).
-										Background(ui.RGBA(13, 15, 18, 0.78)).Border(1, ui.RGBA(255, 255, 255, 0.12)).
-										FontSize(11).Bold().FontFeatures("tnum").TextColor(movieColors.ratingText)
-								}
-							})
-							ui.Text(c, item.Title).Width(150).FontSize(14).Bold().SingleLine()
-							subtitle := item.Subtitle()
-							if subtitle == "" {
-								subtitle = item.Year
-							}
-							if subtitle != "" {
-								ui.Text(c, subtitle).Width(150).FontSize(12).TextColor(t.TextMuted).SingleLine()
-							}
-						})
-					})
+					if next := i + gridColumns; next < len(items) {
+						a.requestPoster(items[next], 150, 225)
+					}
+					subtitle := item.Subtitle()
+					if subtitle == "" {
+						subtitle = item.Year
+					}
+					card := a.mediaGridCard(c, "person-"+item.ID, item, subtitle, "查看 "+item.Title+" 详情")
 					if card.Clicked() {
 						a.closePerson()
 						a.openDetail(item)
 					}
 				}).Grow(1)
 				bindSmoothScroll(grid, &a.personScroll)
+				bindSoftScrollEdges(grid, &a.personScroll, t.Background)
 			}
 		})
 	})

@@ -73,6 +73,7 @@ func (a *appState) sidebar(c *ui.Context) {
 				a.closePerson()
 				a.selectedTab = 0
 				a.grid = ui.GridState{}
+				a.catalogScroll = ui.ScrollState{}
 				a.loadLibrary()
 			}
 		}).Grow(1)
@@ -84,8 +85,8 @@ func (a *appState) sidebar(c *ui.Context) {
 			if a.logoutErr != "" {
 				ui.Text(c, a.logoutErr).PaddingX(10).FontSize(12).TextColor(t.Danger).MaxLines(3)
 			}
-			exitBtn := actionButton(c, "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0).
-				Background(ui.Color{}).TextColor(t.TextMuted).Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+			exitBtn := actionButton(c.Key("sidebar-logout"), "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0).
+				Background(ui.Color{}).TextColor(t.TextMuted)
 			if exitBtn.Hovered() {
 				exitBtn.Background(t.SurfaceHover).TextColor(t.Text)
 			}
@@ -97,8 +98,8 @@ func (a *appState) sidebar(c *ui.Context) {
 				a.logout()
 			}
 		} else if !a.loggedIn {
-			loginBtn := actionButton(c, "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0).
-				Background(ui.Color{}).TextColor(t.TextMuted).Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+			loginBtn := actionButton(c.Key("sidebar-login"), "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0).
+				Background(ui.Color{}).TextColor(t.TextMuted)
 			if loginBtn.Hovered() {
 				loginBtn.Background(t.SurfaceHover).TextColor(t.Text)
 			}
@@ -167,8 +168,7 @@ func (a *appState) globalSearchChanged(c *ui.Context) {
 
 func (a *appState) navButton(c *ui.Context, icon *ui.SVG, label, key string) {
 	selected := a.section == key
-	e := actionButton(c, "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0)
-	e.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+	e := actionButton(c.Key("nav-"+key), "").Height(36).Justify(ui.Start).Padding(9, 12).Gap(10).Radius(8).BorderWidth(0)
 	if selected {
 		e.Background(movieColors.selected).TextColor(c.Theme().Accent)
 	} else {
@@ -195,11 +195,13 @@ func (a *appState) navButton(c *ui.Context, icon *ui.SVG, label, key string) {
 		a.closeDetail()
 		a.closePerson()
 		a.query = ""
+		a.selectedTab = 0
 		a.grid = ui.GridState{}
+		a.catalogScroll = ui.ScrollState{}
 		if key != "library" {
 			a.libraryID = ""
 		}
-		if a.loggedIn {
+		if a.loggedIn && key != "home" {
 			a.loadLibrary()
 		}
 	}
@@ -348,33 +350,7 @@ func (a *appState) libraryViewContent(c *ui.Context) {
 		if next := i + gridColumns; next < len(items) {
 			a.requestPoster(items[next], 150, 225)
 		}
-		card := actionButton(c.Key(item.ID), "").Padding(0).BorderWidth(0).Background(ui.Color{}).TextColor(t.Text)
-		card.Children(func() {
-			ui.Column(c).Width(150).Gap(6).AlignItems(ui.Start).Children(func() {
-				cover := ui.Box(c).Size(150, 225).Radius(10).Clip().Border(1, t.Border)
-				cover.Children(func() {
-					poster := a.imageFor(item, 150, 225)
-					if poster != nil {
-						ui.Image(c, poster).Size(150, 225).Fit(ui.Cover)
-					} else {
-						ui.Box(c).Size(150, 225).Background(movieColors.placeholder).Center().Children(func() {
-							initial := "影"
-							if runes := []rune(item.Title); len(runes) > 0 {
-								initial = string(runes[:1])
-							}
-							ui.Text(c, initial).FontSize(32).Bold().TextColor(movieColors.placeholderText)
-						})
-					}
-					if item.Rating != "" && item.Rating != "0" && item.Rating != "0.0" {
-						ui.Text(c, "★ "+item.Rating).Absolute().Top(8).Right(8).Padding(3, 7).Radius(6).
-							Background(ui.RGBA(13, 15, 18, 0.78)).Border(1, ui.RGBA(255, 255, 255, 0.12)).
-							FontSize(11).Bold().FontFeatures("tnum").TextColor(movieColors.ratingText)
-					}
-				})
-				ui.Text(c, item.Title).Width(150).FontSize(14).Bold().SingleLine()
-				ui.Text(c, cardCaption(item)).Width(150).FontSize(12).TextColor(t.TextMuted).SingleLine()
-			})
-		})
+		card := a.mediaGridCard(c, item.ID, item, cardCaption(item), "")
 		if card.Clicked() {
 			if item.Kind == "person" || strings.EqualFold(firstString(item.Raw, "type"), "Person") {
 				a.openPerson(CastMember{
@@ -421,41 +397,41 @@ func (a *appState) libraryHeading(c *ui.Context) {
 	})
 }
 
-func (a *appState) homeHero(c *ui.Context, item MediaItem) {
+func (a *appState) mediaGridCard(c *ui.Context, key string, item MediaItem, subtitle, label string) ui.Element {
 	t := c.Theme()
-	ui.Row(c).Height(224).Padding(20, 22).Gap(24).Radius(14).Background(t.Surface).Children(func() {
-		if poster := a.imageFor(item, 136, 184); poster != nil {
-			ui.Image(c, poster).Size(136, 184).Fit(ui.Cover).Radius(9)
-		} else {
-			ui.Box(c).Size(136, 184).Radius(9).Background(movieColors.placeholder).Center().Children(func() {
-				ui.Text(c, "FN").FontSize(22).Bold().TextColor(movieColors.placeholderText)
-			})
-		}
-		ui.Column(c).Grow(1).Center().Gap(11).Children(func() {
-			label := "为你精选"
-			if item.Watched {
-				label = "继续观看"
-			}
-			ui.Text(c, label).FontSize(11).Bold().TextColor(t.Accent)
-			ui.Text(c, item.Title).FontSize(25).Bold().SingleLine()
-			ui.Text(c, item.Subtitle()).FontSize(12).TextColor(t.TextMuted)
-			if item.Overview != "" {
-				ui.Text(c, item.Overview).FontSize(12).TextColor(t.TextMuted).MaxLines(2)
-			}
-			ui.Row(c).Gap(9).Children(func() {
-				if item.Watched {
-					if primaryActionButton(c, "▶  继续播放").Clicked() {
-						a.startPlayback(item)
-					}
-				} else if primaryActionButton(c, "▶  立即播放").Clicked() {
-					a.startPlayback(item)
+	card := actionButton(c.Key(key), "").Padding(0).BorderWidth(0).Background(ui.Color{}).TextColor(t.Text)
+	if label != "" {
+		card.Label(label)
+	}
+	card.Children(func() {
+		ui.Column(c).Width(150).Gap(6).AlignItems(ui.Start).Children(func() {
+			cover := ui.Box(c).Size(150, 225).Radius(10).Clip().Border(1, t.Border)
+			cover.Children(func() {
+				poster := a.imageFor(item, 150, 225)
+				if poster != nil {
+					ui.Image(c, poster).Size(150, 225).Fit(ui.Cover)
+				} else {
+					ui.Box(c).Size(150, 225).Background(movieColors.placeholder).Center().Children(func() {
+						initial := "影"
+						if runes := []rune(item.Title); len(runes) > 0 {
+							initial = string(runes[:1])
+						}
+						ui.Text(c, initial).FontSize(32).Bold().TextColor(movieColors.placeholderText)
+					})
 				}
-				if actionButton(c, "查看详情").Clicked() {
-					a.openDetail(item)
+				if item.Rating != "" && item.Rating != "0" && item.Rating != "0.0" {
+					ui.Text(c, "★ "+item.Rating).Absolute().Top(8).Right(8).Padding(3, 7).Radius(6).
+						Background(ui.RGBA(13, 15, 18, 0.78)).Border(1, ui.RGBA(255, 255, 255, 0.12)).
+						FontSize(11).Bold().FontFeatures("tnum").TextColor(movieColors.ratingText)
 				}
 			})
+			ui.Text(c, item.Title).Width(150).FontSize(14).Bold().SingleLine()
+			if subtitle != "" {
+				ui.Text(c, subtitle).Width(150).FontSize(12).TextColor(t.TextMuted).SingleLine()
+			}
 		})
 	})
+	return card
 }
 
 func (a *appState) playerView(c *ui.Context) {
@@ -477,14 +453,5 @@ func (a *appState) playerView(c *ui.Context) {
 				ui.Text(c, "正在等待播放器画面…").FontSize(13).TextColor(ui.Hex("#c9d0ca"))
 			}
 		})
-	}
-}
-
-func (a *appState) playbackCancelButton(c *ui.Context) {
-	if !a.playbackLoading {
-		return
-	}
-	if actionButton(c, "取消").BorderWidth(0).Background(ui.Transparent).TextColor(c.Theme().TextMuted).Clicked() {
-		a.cancelPlaybackLoading()
 	}
 }

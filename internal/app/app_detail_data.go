@@ -45,6 +45,10 @@ func (a *appState) loadSeriesSeason(seasonID string, force bool) {
 			return
 		}
 	}
+	window := a.window
+	if window == nil {
+		return
+	}
 	server := a.server
 	if a.seriesEpisodeCancel != nil {
 		a.seriesEpisodeCancel()
@@ -61,7 +65,7 @@ func (a *appState) loadSeriesSeason(seasonID string, force bool) {
 	a.seriesEpisodeError = ""
 	go func() {
 		items, err := server.SeasonEpisodesContext(ctx, seasonID)
-		a.window.Update(func() {
+		window.Update(func() {
 			defer cancel()
 			if ctx.Err() != nil || a.server != server || a.selected == nil || a.selected.ID != selectedID || a.selectedSeasonID != seasonID || requestID != a.seriesEpisodeRequest {
 				return
@@ -107,6 +111,11 @@ func (a *appState) loadSeriesCast(seasonID string, episodes []MediaItem) {
 		a.castLoading = false
 		return
 	}
+	window := a.window
+	if window == nil {
+		a.castLoading = false
+		return
+	}
 	requestID, selectedID, server := a.seriesCastRequest, a.selected.ID, a.server
 	episodeID := ""
 	if len(episodes) > 0 {
@@ -132,7 +141,7 @@ func (a *appState) loadSeriesCast(seasonID string, episodes []MediaItem) {
 			}
 			people = episodePeople
 		}
-		a.window.Update(func() {
+		window.Update(func() {
 			defer cancel()
 			if ctx.Err() != nil || a.server != server || a.selected == nil || a.selected.ID != selectedID || a.selectedSeasonID != seasonID || a.seriesCastRequest != requestID {
 				return
@@ -187,12 +196,17 @@ func (a *appState) openPerson(person CastMember) {
 		a.personItems = cached
 		a.personCached = true
 	}
+	window := a.window
+	if window == nil {
+		a.personLoading = false
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.personCancel = cancel
 	a.personFavoriteLoading = true
 	go func() {
 		item, err := server.ItemDetailContext(ctx, MediaItem{ID: personID})
-		a.window.Update(func() {
+		window.Update(func() {
 			if ctx.Err() != nil || a.server != server || a.selectedPerson == nil || a.selectedPerson.ID != personID || a.personRequest != reqID {
 				return
 			}
@@ -206,7 +220,7 @@ func (a *appState) openPerson(person CastMember) {
 	}()
 	go func() {
 		items, err := server.PersonItemsContext(ctx, personID)
-		a.window.Update(func() {
+		window.Update(func() {
 			if ctx.Err() != nil || a.server != server || a.selectedPerson == nil || a.selectedPerson.ID != personID || a.personRequest != reqID {
 				return
 			}

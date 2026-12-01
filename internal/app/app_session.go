@@ -29,7 +29,9 @@ func (a *appState) logout() {
 	a.logoutErr = ""
 	a.playbackFailedID = ""
 	a.resetHome()
-	a.posters.CancelPending()
+	if a.posters != nil {
+		a.posters.SetAccount("", "")
+	}
 	a.cancelSessionRequests()
 	a.busy = false
 	if a.playback.Active || a.playbackLoading {
@@ -95,23 +97,26 @@ func (a *appState) login() {
 	username, password := a.username, a.password
 	settings := a.settings
 	settings.ServerURL = serverURL
+	window := a.window
+	if window == nil {
+		a.busy = false
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.loginCancel = cancel
-	if a.window != nil {
-		a.window.Invalidate()
-	}
+	window.Invalidate()
 	go func() {
+		defer cancel()
 		server := NewServer(serverURL, "")
 		result, err := server.LoginContext(ctx, username, password)
 		if ctx.Err() != nil {
 			return
 		}
-		a.window.Update(func() {
+		window.Update(func() {
 			if ctx.Err() != nil {
 				return
 			}
 			a.loginCancel = nil
-			defer cancel()
 			if err == nil {
 				settings.Username = username
 				err = WriteCredential(serverURL, Credential{Username: username, Password: password, Token: result.Token})
@@ -175,8 +180,13 @@ func (a *appState) loadLibraries() {
 		a.loadHomeHeroes(false)
 		a.loadLibrary()
 	}
-	a.window.Invalidate()
+	window := a.window
+	if window == nil {
+		return
+	}
+	window.Invalidate()
 	go func() {
+		defer cancel()
 		libraries, err := server.LibrariesContext(ctx)
 		var refreshedToken string
 		if err != nil && isAuthError(err) && username != "" && password != "" {
@@ -188,10 +198,10 @@ func (a *appState) loadLibraries() {
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
+		if err == nil && a.catalogCache != nil {
 			a.catalogCache.SetLibraries(serverURL, libraries, username)
 		}
-		a.window.Update(func() {
+		window.Update(func() {
 			if ctx.Err() != nil || a.server != server {
 				return
 			}
@@ -241,9 +251,6 @@ func (a *appState) loadLibraries() {
 				a.status = "没有个人影视库，正在加载系统分类"
 				a.loadLibrary()
 				return
-			}
-			if a.libraryID == "" {
-				a.libraryID = ""
 			}
 			a.loadHomeHeroes(false)
 			a.loadLibrary()
