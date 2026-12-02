@@ -2,12 +2,86 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestCommandPaletteScrollsOnlyAfterLastWholeRow(t *testing.T) {
+	a := &appState{loggedIn: true}
+	for i := range 12 {
+		a.libraries = append(a.libraries, MediaLibrary{ID: fmt.Sprint(i), Name: fmt.Sprintf("测试库 %02d", i)})
+	}
+	a.commandPalette.Open = true
+	tester := ui.NewTester(func(c *ui.Context) { a.renderCommandPalette(c, false) }, 960, 640)
+	tester.Frame()
+	first, _ := tester.Find("我的收藏")
+	field, _ := tester.Find("命令面板")
+	for range 5 {
+		tester.Key(0, ui.KeyDown)
+	}
+	if after, ok := tester.Find("我的收藏"); !ok || after != first {
+		t.Fatalf("selection inside the six visible rows scrolled the results: before=%+v after=%+v", first, after)
+	}
+	tester.Key(0, ui.KeyDown)
+	if after, _ := tester.Find("命令面板"); after != field || field.H <= 0 {
+		t.Fatalf("scrolling moved the command field: before=%+v after=%+v", field, after)
+	}
+	if after, ok := tester.Find("我的收藏"); ok && after.H > 0 {
+		t.Fatalf("the first row should leave the viewport when the seventh row is selected: %+v", after)
+	}
+	tester.Key(0, ui.KeyPageDown)
+	tester.Key(0, ui.KeyPageUp)
+	if after, _ := tester.Find("命令面板"); after != field {
+		t.Fatalf("page navigation moved the panel: before=%+v after=%+v", field, after)
+	}
+}
+
+func TestCommandPaletteShowsActionsForCurrentMedia(t *testing.T) {
+	a := &appState{loggedIn: true, player: NewPlayer()}
+	commands := func() map[string]mediaCommand {
+		result := map[string]mediaCommand{}
+		for _, entry := range a.mediaCommands(true) {
+			result[entry.ID] = entry
+		}
+		return result
+	}
+	a.selected = &MediaItem{ID: "movie", Title: "影片"}
+	if got := commands(); got["media:play"].Detail != "影片" || got["media:favorite"].Title != "加入收藏" {
+		t.Fatalf("movie actions are missing: %v", got)
+	}
+	a.selected = &MediaItem{ID: "series", IsSeries: true, Favorite: true}
+	a.seriesEpisodes = []MediaItem{{ID: "episode", Title: "第一集"}}
+	if got := commands(); got["media:play"].Title != "播放本季首集" || got["media:play"].Detail != "第一集" || got["media:favorite"].Title != "取消收藏" {
+		t.Fatalf("series actions do not use the current season: %v", got)
+	}
+	a.selectedPerson = &CastMember{ID: "person", Name: "演员"}
+	a.personFavoriteLoading = true
+	if got := commands(); len(got) != 1 || got["media:favorite"].Detail != "演员" || !got["media:favorite"].Disabled {
+		t.Fatalf("person actions exposed the previous series or ignored pending status: %v", got)
+	}
+	a.selected, a.selectedPerson = nil, nil
+	a.playbackLoading = true
+	a.commandPalette.Open, a.commandPalette.Query = true, "取消准备播放"
+	tester := ui.NewTester(func(c *ui.Context) { a.renderCommandPalette(c, false) }, 960, 640)
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	if a.playbackLoading || a.commandPalette.Open {
+		t.Fatal("enter did not dispatch cancel playback preparation")
+	}
+	a.playback = PlaybackState{Active: true, Paused: true}
+	got := commands()
+	if got["player:pause"].Title != "恢复播放" || !got["player:seek-forward"].Disabled {
+		t.Fatalf("player commands do not reflect its state: %v", got)
+	}
+	got["player:pause"].run()
+	if a.playback.Paused {
+		t.Fatal("resume command did not use the player's transport action")
+	}
+}
 
 func TestCommandPaletteKeepsSearchSeparateAndRestoresFocus(t *testing.T) {
 	a := &appState{section: "home", loggedIn: true}

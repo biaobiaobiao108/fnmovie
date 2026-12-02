@@ -2,8 +2,12 @@ package app
 
 import "context"
 
+func (a *appState) favoriteUnavailable(itemID string) bool {
+	return a.favoritePending[itemID] || a.personFavoriteLoading && a.selectedPerson != nil && a.selectedPerson.ID == itemID
+}
+
 func (a *appState) toggleFavorite(item MediaItem) {
-	if a.server == nil || a.favoritePending[item.ID] {
+	if a.server == nil || item.ID == "" || a.favoriteUnavailable(item.ID) {
 		return
 	}
 	window := a.window

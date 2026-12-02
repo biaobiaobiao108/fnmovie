@@ -270,14 +270,10 @@ func (a *appState) detailPosterActions(c *ui.Context, item MediaItem) {
 			}
 		})
 		ui.Row(c).Height(42).FillWidth().Justify(ui.Center).Gap(13).AlignItems(ui.Center).Children(func() {
-			playItem, label := item, "▶  立即播放"
-			available := true
+			playItem, available := a.detailPlaybackItem(item)
+			label := "▶  立即播放"
 			if item.IsSeries {
 				label = "▶  播放本季首集"
-				available = len(a.seriesEpisodes) > 0
-				if available {
-					playItem = a.seriesEpisodes[0]
-				}
 			}
 			loading := a.playbackLoading && (a.playbackLoadingID == playItem.ID || (item.IsSeries && item.ID != "" && a.playbackLoadingSeriesID == item.ID))
 			if loading {
@@ -302,6 +298,16 @@ func (a *appState) detailPosterActions(c *ui.Context, item MediaItem) {
 			a.favoriteButton(c, item)
 		})
 	})
+}
+
+func (a *appState) detailPlaybackItem(item MediaItem) (MediaItem, bool) {
+	if item.IsSeries {
+		if len(a.seriesEpisodes) == 0 {
+			return item, false
+		}
+		item = a.seriesEpisodes[0]
+	}
+	return item, item.ID != ""
 }
 
 func detailArtworkSurface(c *ui.Context, key string, width, height, radius float32, label string) ui.Element {
@@ -409,17 +415,13 @@ func (a *appState) detailBackButton(c *ui.Context) {
 }
 
 func (a *appState) favoriteButton(c *ui.Context, item MediaItem) {
-	pending := a.favoritePending[item.ID]
-	if a.selectedPerson != nil && a.selectedPerson.ID == item.ID && a.personFavoriteLoading {
-		pending = true
-	}
 	icon := "♡"
 	color := c.Theme().TextMuted
 	if item.Favorite {
 		icon, color = "♥", movieColors.favorite
 	}
 	button := actionButton(c, "").Size(42, 42).Padding(0).Radius(21).BorderWidth(0).
-		Background(ui.Color{}).TextColor(color).Label(map[bool]string{true: "取消收藏", false: "收藏"}[item.Favorite]).Disabled(pending)
+		Background(ui.Color{}).TextColor(color).Label(map[bool]string{true: "取消收藏", false: "收藏"}[item.Favorite]).Disabled(a.favoriteUnavailable(item.ID))
 	button.Children(func() { ui.Text(c, icon).FontSize(25).TextColor(color) })
 	if button.Clicked() {
 		a.toggleFavorite(item)

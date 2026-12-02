@@ -35,17 +35,18 @@ type appState struct {
 }
 
 type navigationUIState struct {
-	section          string
-	query            string
-	searchBox        ui.Handle
-	grid             ui.GridState
-	catalogScroll    ui.ScrollState
-	catalogScrollKey string
-	sidebarList      ui.ListState
-	sidebarScroll    ui.ScrollState
-	selectedTab      int
-	wasSecondary     bool
-	commandPalette   command.State
+	section            string
+	query              string
+	searchBox          ui.Handle
+	grid               ui.GridState
+	catalogScroll      ui.ScrollState
+	catalogScrollKey   string
+	sidebarList        ui.ListState
+	sidebarScroll      ui.ScrollState
+	selectedTab        int
+	wasSecondary       bool
+	commandPalette     command.State
+	commandPaletteRows int
 }
 
 type sessionUIState struct {

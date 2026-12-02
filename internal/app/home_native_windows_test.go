@@ -125,7 +125,17 @@ func runNativeHomeVerification() error {
 	var blockOld atomic.Bool
 	oldEntered, oldRelease := make(chan struct{}), make(chan struct{})
 	resumeRequest := make(chan string, 1)
+	favoriteRequests := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/item/favorite") {
+			var body struct {
+				ID string `json:"item_guid"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			favoriteRequests <- r.Method + " " + body.ID
+			fmt.Fprint(w, `{"code":0,"data":{}}`)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, ".png") {
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(artwork.Bytes())
@@ -213,6 +223,10 @@ func runNativeHomeVerification() error {
 				}
 			}
 			if err := checkNativeCommandPalette(a, update); err != nil {
+				fail(err)
+				return
+			}
+			if err := checkNativeMediaCommands(a, update, favoriteRequests, resumeRequest); err != nil {
 				fail(err)
 				return
 			}
@@ -358,4 +372,67 @@ func checkNativeCommandPalette(a *appState, update func(func() error) error) err
 		a.navigateCatalog("home", "", false)
 		return nil
 	})
+}
+
+func checkNativeMediaCommands(a *appState, update func(func() error) error, favorites, playback <-chan string) error {
+	const movieID = "command-movie"
+	choose := func(title string) error {
+		return update(func() error {
+			a.commandPalette.Open, a.commandPalette.Query = true, title
+			tester := ui.NewTester(func(c *ui.Context) { a.renderCommandPalette(c, true) }, 960, 640)
+			tester.Frame()
+			tester.Key(0, ui.KeyEnter)
+			if a.commandPalette.Open {
+				return fmt.Errorf("command %q did not execute", title)
+			}
+			return nil
+		})
+	}
+	expectRequest := func(ch <-chan string, want string) error {
+		select {
+		case got := <-ch:
+			if got != want {
+				return fmt.Errorf("command sent %q, want %q", got, want)
+			}
+			return nil
+		case <-time.After(2 * time.Second):
+			return fmt.Errorf("command did not send %q", want)
+		}
+	}
+	if err := update(func() error {
+		a.selected = &MediaItem{ID: movieID, Title: "命令测试影片", Kind: "movie"}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, action := range []struct{ title, method string }{{"加入收藏", "PUT"}, {"取消收藏", "DELETE"}} {
+		if err := choose(action.title); err != nil {
+			return err
+		}
+		if err := expectRequest(favorites, action.method+" "+movieID); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			var ready bool
+			_ = update(func() error {
+				ready = a.selected.Favorite == (action.method == "PUT") && !a.favoritePending[movieID]
+				return nil
+			})
+			if ready {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("command %q did not update the detail page", action.title)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if err := choose("播放当前影片"); err != nil {
+		return err
+	}
+	if err := expectRequest(playback, movieID); err != nil {
+		return err
+	}
+	return update(func() error { a.closeDetail(); return nil })
 }
