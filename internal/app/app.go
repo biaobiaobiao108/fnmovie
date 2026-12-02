@@ -83,6 +83,7 @@ func Run() {
 		app.window.OnMove(app.updateDisplayScale)
 		app.window.OnMinimize(app.pauseHomeCarousel)
 		app.window.OnRestore(func() { app.syncHomeLifecycle() })
+		mygo.Screen.OnDisplaysChanged(app.syncPlayerWindowAspect)
 		if err := app.window.SetIcon(appIconPNG); err != nil {
 			log.Printf("set app icon: %v", err)
 		}
@@ -141,6 +142,7 @@ func (a *appState) view(c *ui.Context) {
 		a.syncHomeCarousel()
 	}
 	a.detailSynopsisDialog(c)
+	a.renderCommandPalette(c, secondary)
 	a.wasSecondary = secondary
 }
 

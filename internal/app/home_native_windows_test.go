@@ -15,8 +15,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -210,6 +212,10 @@ func runNativeHomeVerification() error {
 					return
 				}
 			}
+			if err := checkNativeCommandPalette(a, update); err != nil {
+				fail(err)
+				return
+			}
 			_ = update(func() error {
 				record := ContinueWatchingItem{RecordGUID: "episode-guid", Media: MediaItem{ID: "tv-guid", Title: "测试分集"}, Position: 12}
 				tester := ui.NewTester(func(c *ui.Context) { a.homeContinueCard(c, record, 272) }, 300, 224)
@@ -283,4 +289,73 @@ func runNativeHomeVerification() error {
 	})
 	mygo.App.Run()
 	return <-result
+}
+
+func checkNativeCommandPalette(a *appState, update func(func() error) error) error {
+	user32 := syscall.NewLazyDLL("user32.dll")
+	send := user32.NewProc("SendMessageW")
+	var surface uintptr
+	if err := update(func() error {
+		a.window.SetSize(960, 640)
+		a.libraries = []MediaLibrary{{ID: "command-library", Name: strings.Repeat("很长的影视库名称", 10)}}
+		surface = findMyGoSurface(a.window.NativeHandle())
+		if surface == 0 {
+			return fmt.Errorf("main window has no native keyboard surface")
+		}
+		getState, setState := user32.NewProc("GetKeyboardState"), user32.NewProc("SetKeyboardState")
+		var original [256]byte
+		if ok, _, err := getState.Call(uintptr(unsafe.Pointer(&original))); ok == 0 {
+			return fmt.Errorf("read keyboard state: %w", err)
+		}
+		state := original
+		state[0x12] = 0x80 // VK_MENU (Alt)
+		if ok, _, err := setState.Call(uintptr(unsafe.Pointer(&state))); ok == 0 {
+			return fmt.Errorf("set keyboard state: %w", err)
+		}
+		defer setState.Call(uintptr(unsafe.Pointer(&original)))
+		send.Call(surface, 0x0104, 0xBF, 1) // WM_SYSKEYDOWN, VK_OEM_2 (/)
+		send.Call(surface, 0x0105, 0xBF, 1|3<<30)
+		return nil
+	}); err != nil {
+		return err
+	}
+	time.Sleep(120 * time.Millisecond)
+	if err := update(func() error {
+		if !a.commandPalette.Open {
+			return fmt.Errorf("Alt+/ did not open the native command palette")
+		}
+		data, err := a.window.CapturePage()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join("..", "..", "out", "home-check", "native-command-palette.png"), data, 0600); err != nil {
+			return err
+		}
+		send.Call(surface, 0x0100, 0x28, 1) // Down
+		send.Call(surface, 0x0101, 0x28, 1|3<<30)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := update(func() error {
+		if _, err := a.window.CapturePage(); err != nil {
+			return err
+		}
+		send.Call(surface, 0x0100, 0x0D, 1) // Enter
+		send.Call(surface, 0x0101, 0x0D, 1|3<<30)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return update(func() error {
+		if _, err := a.window.CapturePage(); err != nil {
+			return err
+		}
+		if a.commandPalette.Open || !a.home.AllContinue {
+			return fmt.Errorf("native keyboard selection did not open the continue list: palette=%t section=%q", a.commandPalette.Open, a.section)
+		}
+		a.libraries = nil
+		a.navigateCatalog("home", "", false)
+		return nil
+	})
 }

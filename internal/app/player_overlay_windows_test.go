@@ -176,7 +176,7 @@ func checkNativePlayerMenus(a *appState) error {
 	getDC := syscall.NewLazyDLL("user32.dll").NewProc("GetDC")
 	release := syscall.NewLazyDLL("user32.dll").NewProc("ReleaseDC")
 	getPixel := syscall.NewLazyDLL("gdi32.dll").NewProc("GetPixel")
-	for _, option := range []string{"subtitle", "audio", "speed", "subtitle", "audio"} {
+	for _, option := range []string{"subtitle", "audio", "speed", "settings", "subtitle", "audio"} {
 		var err error
 		onUI(func() {
 			tracks := make([]PlayerTrack, 25)
@@ -211,7 +211,7 @@ func checkNativePlayerMenus(a *appState) error {
 				if option == "subtitle" {
 					wantTracks = 1
 				}
-				if option != "speed" && len(a.playerMenuTracks) != wantTracks {
+				if (option == "subtitle" || option == "audio") && len(a.playerMenuTracks) != wantTracks {
 					err = fmt.Errorf("%s menu lost its track snapshot: %d", option, len(a.playerMenuTracks))
 					return
 				}
@@ -446,6 +446,10 @@ func checkNativePlaybackSessions(a *appState, result chan<- error) {
 		finish(fmt.Errorf("playback state active but libmpv is not running: status=%s", a.status))
 		return
 	}
+	if err := checkNativePlayerAspect(a, onUI); err != nil {
+		finish(err)
+		return
+	}
 	time.Sleep(800 * time.Millisecond)
 	if err := checkNativeVideoFrames(a, onUI, 5*time.Second); err != nil {
 		finish(fmt.Errorf("video was not visible before fullscreen: %w", err))
@@ -521,7 +525,75 @@ func checkNativePlaybackSessions(a *appState, result chan<- error) {
 			finalErr = fmt.Errorf("playback controls failed to reappear: alpha=%v visible=%t fullscreenMotion=%+v animationStart=%v", a.playerOverlayOpacity, a.playerOverlayVisible, a.fullscreenMotion, a.playerOverlayAnimationStart)
 		}
 	})
+	if finalErr == nil {
+		finalErr = checkNativePlaybackThumbnail(a, onUI)
+	}
 	finish(finalErr)
+}
+
+func checkNativePlayerAspect(a *appState, onUI func(func())) (err error) {
+	onUI(func() {
+		window := a.playerWindow
+		bounds := window.ContentBounds()
+		user := syscall.NewLazyDLL("user32.dll")
+		hwnd := window.NativeHandle()
+		var outer, client [4]int32
+		user.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&outer)))
+		user.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
+		frameW, frameH := outer[2]-outer[0]-client[2], outer[3]-outer[1]-client[3]
+		send := user.NewProc("SendMessageW")
+		original := a.playerVideoRatio
+		a.settings.LockPlaybackAspectRatio = true
+		for _, size := range [][2]int{{16, 9}, {21, 9}, {9, 16}} {
+			a.updatePlayerVideoAspect(a.playerWindowRequest, PlayerSnapshot{VideoWidth: size[0], VideoHeight: size[1]})
+			proposed := [4]int32{0, 0, 480 + frameW, 400 + frameH}
+			handled, _, _ := send.Call(hwnd, 0x0214, 2, uintptr(unsafe.Pointer(&proposed))) // WM_SIZING, right edge
+			width, height := proposed[2]-proposed[0]-frameW, proposed[3]-proposed[1]-frameH
+			if handled == 0 || absInt(int(height)*size[0]-int(width)*size[1]) > size[0] || window.ContentBounds() != bounds {
+				err = fmt.Errorf("native resize lost %d:%d ratio or moved the player: %dx%d", size[0], size[1], width, height)
+				break
+			}
+		}
+		a.playerVideoRatio = original
+		a.syncPlayerWindowAspect()
+	})
+	return err
+}
+
+func checkNativePlaybackThumbnail(a *appState, onUI func(func())) (err error) {
+	onUI(func() {
+		window := a.playerWindow
+		if !a.taskbarButtons.visible || !a.taskbarButtons.canSeek {
+			err = fmt.Errorf("active player did not register seekable thumbnail controls")
+			return
+		}
+		window.Minimize()
+		user := syscall.NewLazyDLL("user32.dll")
+		send, foreground := user.NewProc("SendMessageW"), user.NewProc("GetForegroundWindow")
+		focus, _, _ := foreground.Call()
+		click := func(button uintptr) { send.Call(window.NativeHandle(), 0x0111, 0x1800<<16|button, 0) }
+		wasPaused := a.playback.Paused
+		click(1)
+		if a.playback.Paused == wasPaused || a.taskbarButtons.paused == wasPaused {
+			err = fmt.Errorf("native thumbnail play/pause click did not update playback and its icon state")
+			return
+		}
+		a.requestPlayerSeek(8)
+		click(0)
+		if a.seekDisplayPosition() != 0 {
+			err = fmt.Errorf("native thumbnail rewind did not seek back ten seconds")
+			return
+		}
+		click(2)
+		if a.seekDisplayPosition() != 10 {
+			err = fmt.Errorf("native thumbnail forward did not seek ahead ten seconds")
+			return
+		}
+		if after, _, _ := foreground.Call(); !window.IsMinimized() || after != focus {
+			err = fmt.Errorf("thumbnail controls changed the minimized window or foreground focus")
+		}
+	})
+	return err
 }
 
 func checkNativeSeekFeedback(a *appState, onUI func(func())) error {

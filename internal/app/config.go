@@ -21,8 +21,9 @@ func configureCompatibleAppPaths() {
 }
 
 type Settings struct {
-	ServerURL string `json:"serverUrl"`
-	Username  string `json:"username,omitempty"`
+	ServerURL               string `json:"serverUrl"`
+	Username                string `json:"username,omitempty"`
+	LockPlaybackAspectRatio bool   `json:"lockPlaybackAspectRatio,omitempty"`
 }
 
 func settingsPath() (string, error) {

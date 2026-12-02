@@ -2,6 +2,7 @@ package app
 
 import (
 	"log"
+	"math"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -44,6 +45,14 @@ func (a *appState) createPlayerWindow(title string, requestID uint64) {
 			a.stopPlayback()
 		}
 	})
+	window := a.playerWindow
+	updateAspect := func() {
+		if a.playerWindow == window && a.settings.LockPlaybackAspectRatio && a.playerVideoRatio > 0 {
+			a.syncPlayerWindowAspect()
+		}
+	}
+	window.OnMove(updateAspect)
+	window.OnRestore(updateAspect)
 	setWindowTheme(a.playerWindow)
 	if err := a.playerWindow.SetIcon(appIconPNG); err != nil {
 		log.Printf("set player window icon: %v", err)
@@ -57,9 +66,67 @@ func (a *appState) detachPlayerWindow() *mygo.Window {
 	a.playerWindow = nil
 	a.playerWindowRequest = 0
 	a.playerWindowSizedForRequest = 0
+	a.playerVideoRatio, a.playerWindowRatio = 0, 0
+	a.playerRatioSaveError = false
+	a.taskbarButtons = playbackThumbState{}
 	a.playbackLoadingPlayer = nil
 	a.playerOverlayHooks = false
 	return window
+}
+
+func (a *appState) updatePlayerVideoAspect(requestID uint64, snapshot PlayerSnapshot) {
+	if a.playerWindow == nil || requestID == 0 || requestID != a.playerWindowRequest {
+		return
+	}
+	ratio := 0.0
+	if snapshot.VideoWidth > 0 && snapshot.VideoHeight > 0 {
+		ratio = float64(snapshot.VideoWidth) / float64(snapshot.VideoHeight)
+	}
+	if a.playerVideoRatio != ratio {
+		a.playerVideoRatio = ratio
+		a.syncPlayerWindowAspect()
+	}
+}
+
+func playableWindowAspect(ratio float64, area mygo.Rectangle) float64 {
+	if ratio <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) ||
+		area.Width < playerWindowMinWidth || area.Height < playerWindowMinHeight ||
+		float64(playerWindowMinWidth)/ratio > float64(area.Height) ||
+		float64(playerWindowMinHeight)*ratio > float64(area.Width) {
+		return 0
+	}
+	return ratio
+}
+
+func (a *appState) syncPlayerWindowAspect() {
+	window := a.playerWindow
+	if window == nil {
+		return
+	}
+	ratio := 0.0
+	if a.settings.LockPlaybackAspectRatio && a.playerVideoRatio > 0 {
+		if window.IsMinimized() {
+			return
+		}
+		bounds := window.ContentBounds()
+		area := playerWindowWorkArea(bounds.X+bounds.Width/2, bounds.Y+bounds.Height/2)
+		ratio = playableWindowAspect(a.playerVideoRatio, area)
+	}
+	if a.playerWindowRatio != ratio {
+		window.SetAspectRatio(ratio)
+		a.playerWindowRatio = ratio
+	}
+}
+
+func (a *appState) savePlayerWindowAspect() {
+	if err := SaveSettings(a.settings); err != nil {
+		log.Printf("save player aspect ratio: %v", err)
+		a.settings.LockPlaybackAspectRatio = !a.settings.LockPlaybackAspectRatio
+		a.playerRatioSaveError = true
+		return
+	}
+	a.playerRatioSaveError = false
+	a.syncPlayerWindowAspect()
 }
 
 func (a *appState) sizePlayerWindowForVideo(requestID uint64, snapshot PlayerSnapshot) {

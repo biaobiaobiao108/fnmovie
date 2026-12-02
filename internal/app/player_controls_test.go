@@ -83,12 +83,13 @@ func TestPlayerTransportRemainsCentered(t *testing.T) {
 				speed, speedOK := tester.Find("播放速度")
 				subtitles, subtitlesOK := tester.Find("字幕")
 				audio, audioOK := tester.Find("音轨")
+				settings, settingsOK := tester.Find("播放设置")
 				fullscreen, fullscreenOK := tester.Find("切换全屏")
-				if !muteOK || !volumeOK || !speedOK || !subtitlesOK || !audioOK || !fullscreenOK ||
+				if !muteOK || !volumeOK || !speedOK || !subtitlesOK || !audioOK || !settingsOK || !fullscreenOK ||
 					mute.X <= forward.X+forward.W || volume.X <= mute.X+mute.W || speed.X <= volume.X+volume.W ||
 					subtitles.X <= speed.X+speed.W || audio.X <= subtitles.X+subtitles.W ||
-					fullscreen.X <= audio.X+audio.W || fullscreen.X+fullscreen.W > area.X+area.W+0.5 {
-					t.Fatalf("right-side movie controls overlap or overflow: mute=%+v volume=%+v speed=%+v subtitles=%+v audio=%+v fullscreen=%+v area=%+v", mute, volume, speed, subtitles, audio, fullscreen, area)
+					settings.X <= audio.X+audio.W || fullscreen.X <= settings.X+settings.W || fullscreen.X+fullscreen.W > area.X+area.W+0.5 {
+					t.Fatalf("right-side movie controls overlap or overflow: mute=%+v volume=%+v speed=%+v subtitles=%+v audio=%+v settings=%+v fullscreen=%+v area=%+v", mute, volume, speed, subtitles, audio, settings, fullscreen, area)
 				}
 			})
 		}
@@ -109,7 +110,7 @@ func TestCompactPlayerFitsAllControls(t *testing.T) {
 				t.Fatalf("movie options overlap transport or the viewport edge: play=%+v options=%+v", play, options)
 			}
 			right := float32(0)
-			for _, label := range []string{"静音", "音量", "播放速度", "字幕", "音轨", "切换全屏"} {
+			for _, label := range []string{"静音", "音量", "播放速度", "字幕", "音轨", "播放设置", "切换全屏"} {
 				control, found := tester.Find(label)
 				if !found || control.X < right || control.X+control.W > float32(width) {
 					t.Fatalf("%s overlaps another control or falls outside the viewport: %+v", label, control)

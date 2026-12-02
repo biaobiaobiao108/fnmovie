@@ -34,6 +34,7 @@ var playerOverlayIcons = map[string]*ui.SVG{
 	"muted":           ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m16 9 6 6m0-6-6 6"/></svg>`)),
 	"fullscreen":      ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>`)),
 	"window":          ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M10 14L3 21"/><path d="M14 10l7-7"/></svg>`)),
+	"settings":        ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3h5l.5 2.7 2 .9 2.4-1.1 2.5 4.3-2 1.7v2.9l2 1.7-2.5 4.3-2.4-1.1-2 .9-.5 2.8h-5L9 20.2l-2-.9-2.4 1.1-2.5-4.3 2-1.7v-2.9l-2-1.7 2.5-4.3L7 6.6l2-.9z" transform="translate(1 0) scale(.92)"/><circle cx="12" cy="12" r="3"/></svg>`)),
 	"seek-back-10":    ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5A8.5 8.5 0 1 0 20.5 13"/><path d="M12 1.5l-3 3 3 3"/></svg>`)),
 	"seek-forward-10": ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.5A8.5 8.5 0 1 1 3.5 13"/><path d="M12 1.5l3 3-3 3"/></svg>`)),
 	"subtitles":       ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h2a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2H7"/><path d="M13 15h2a2 2 0 0 0 2-2v-2a2 2 0 0 0-2-2h-2"/></svg>`)),
@@ -661,26 +662,22 @@ func (a *appState) playerTransport(c *ui.Context) {
 		transport := func(row ui.Element) {
 			row.Label("居中播放操作").Gap(10).Center().Children(func() {
 				playerOverlayIconButton(c, "seek-back-10", "快退 10 秒", seekSize, 24).OnClick(func() {
-					a.requestPlayerSeekRelative(-10)
-					a.markPlayerOverlayActivity()
+					a.performPlayerAction(playerSeekBack, false)
 				})
 
 				playBtn := playerOverlayButton(c, "播放或暂停", playSize, ui.RGBA(255, 255, 255, 0.96))
 				playBtn.Children(func() { playerOverlayPlayPause(c, playBtn, a.playback.Paused, min(26, playSize-12)) })
 				playBtn.OnClick(func() {
-					a.player.TogglePause()
-					a.playback.Paused = !a.playback.Paused
-					a.markPlayerOverlayActivity()
+					a.performPlayerAction(playerTogglePause, false)
 				})
 
 				playerOverlayIconButton(c, "seek-forward-10", "快进 10 秒", seekSize, 24).OnClick(func() {
-					a.requestPlayerSeekRelative(10)
-					a.markPlayerOverlayActivity()
+					a.performPlayerAction(playerSeekForward, false)
 				})
 			})
 		}
 		options := func(row ui.Element) {
-			row.Label("影片操作").Gap(3).AlignItems(ui.Center).Children(func() {
+			row.Label("影片操作").Gap(2).AlignItems(ui.Center).Children(func() {
 				volumeIcon := "volume"
 				if a.playback.Muted || a.playback.Volume <= 0 {
 					volumeIcon = "muted"
@@ -692,7 +689,7 @@ func (a *appState) playerTransport(c *ui.Context) {
 					a.playback.Muted = !a.playback.Muted
 					a.markPlayerOverlayActivity()
 				})
-				volume := ui.Slider(c.Key("player-volume"), &a.playback.Volume, 0, 100).Width(56).Label("音量")
+				volume := ui.Slider(c.Key("player-volume"), &a.playback.Volume, 0, 100).MinWidth(0).Width(48).Label("音量")
 				volumePressed := volume.Pressed()
 				volume.OnChange(func() {
 					a.player.SetVolume(a.playback.Volume)
@@ -703,6 +700,7 @@ func (a *appState) playerTransport(c *ui.Context) {
 				a.playerOptionButton(c, "speed")
 				a.playerOptionButton(c, "subtitle")
 				a.playerOptionButton(c, "audio")
+				a.playerOptionButton(c, "settings")
 				fullscreenIcon := "fullscreen"
 				if a.playbackWindow() != nil && a.playbackWindow().IsFullScreen() {
 					fullscreenIcon = "window"
@@ -746,6 +744,9 @@ func (a *appState) playerOptionButton(c *ui.Context, option string) {
 		disabled = len(a.playback.AudioTracks) == 0
 		iconName = "audio"
 		accessibleLabel = "音轨"
+	case "settings":
+		iconName = "settings"
+		accessibleLabel = "播放设置"
 	}
 
 	var btn ui.Element
@@ -796,6 +797,9 @@ func (a *appState) openPlayerOverlayMenu(option string) {
 		a.playerMenuTracks = append(a.playerMenuTracks[:0], a.playback.SubtitleTracks...)
 	case "audio":
 		a.playerMenuTracks = append(a.playerMenuTracks[:0], a.playback.AudioTracks...)
+	case "settings":
+		a.playerMenuTracks = nil
+		a.playerRatioSaveError = false
 	default:
 		a.playerMenuTracks = nil
 	}
@@ -856,10 +860,18 @@ func (a *appState) playerPopover(c *ui.Context) {
 			title = "音轨选择"
 		case "speed":
 			title = "播放速度"
+		case "settings":
+			title = "播放设置"
 		}
 		ui.Text(c, title).Padding(4, 9).FontSize(11).Bold().TextColor(ui.RGBA(255, 255, 255, 0.65))
 		ui.Scroll(c.Key(a.playerOverlayMenu)).Grow(1).FillWidth().MinWidth(0).Children(func() {
 			switch a.playerOverlayMenu {
+			case "settings":
+				ui.Checkbox(c.Key("player-lock-aspect"), &a.settings.LockPlaybackAspectRatio, "缩放时保持视频比例").
+					Height(34).Padding(6, 10).OnChange(a.savePlayerWindowAspect)
+				if a.playerRatioSaveError {
+					ui.Text(c, "保存失败，请重试").Padding(4, 10).TextColor(c.Theme().Danger)
+				}
 			case "subtitle":
 				selected := true
 				for _, track := range a.playerMenuTracks {
@@ -1082,6 +1094,7 @@ func (a *appState) performPlayerAction(action playerAction, reduceMotion bool) {
 	case playerTogglePause:
 		a.player.TogglePause()
 		a.playback.Paused = !a.playback.Paused
+		a.syncPlaybackThumbBar()
 	case playerSeekBack:
 		a.requestPlayerSeekRelative(-10)
 	case playerSeekForward:

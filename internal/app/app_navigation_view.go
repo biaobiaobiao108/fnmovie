@@ -68,13 +68,7 @@ func (a *appState) sidebar(c *ui.Context) {
 				ui.Text(c, library.Name).FontSize(13).SingleLine()
 			})
 			if button.Clicked() {
-				a.closeDetail()
-				a.section, a.libraryID, a.query = "library", library.ID, ""
-				a.closePerson()
-				a.selectedTab = 0
-				a.grid = ui.GridState{}
-				a.catalogScroll = ui.ScrollState{}
-				a.loadLibrary()
+				a.navigateCatalog("library", library.ID, false)
 			}
 		}).Grow(1)
 		bindSmoothScroll(list, &a.sidebarScroll)
@@ -188,22 +182,24 @@ func (a *appState) navButton(c *ui.Context, icon *ui.SVG, label, key string) {
 		ui.Text(c, label).FontSize(13)
 	})
 	if e.Clicked() {
-		a.section = key
-		if key == "home" {
-			a.home.AllContinue = false
-		}
-		a.closeDetail()
-		a.closePerson()
-		a.query = ""
-		a.selectedTab = 0
-		a.grid = ui.GridState{}
-		a.catalogScroll = ui.ScrollState{}
-		if key != "library" {
-			a.libraryID = ""
-		}
-		if a.loggedIn && key != "home" {
-			a.loadLibrary()
-		}
+		a.navigateCatalog(key, "", false)
+	}
+}
+
+func (a *appState) navigateCatalog(section, libraryID string, allContinue bool) {
+	if section == "home" || a.searchPending || strings.TrimSpace(a.query) != "" {
+		a.cancelCatalogRequests()
+	}
+	a.searchPending = false
+	a.closeDetail()
+	a.closePerson()
+	a.section, a.libraryID, a.query = section, libraryID, ""
+	a.home.AllContinue = allContinue
+	a.selectedTab = 0
+	a.grid = ui.GridState{}
+	a.catalogScroll = ui.ScrollState{}
+	if a.loggedIn && a.window != nil && (section != "home" || allContinue) {
+		a.loadLibrary()
 	}
 }
 

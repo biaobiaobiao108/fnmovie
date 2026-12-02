@@ -95,8 +95,6 @@ func (a *appState) login() {
 	a.busy = true
 	a.status = "正在连接服务器…"
 	username, password := a.username, a.password
-	settings := a.settings
-	settings.ServerURL = serverURL
 	window := a.window
 	if window == nil {
 		a.busy = false
@@ -117,6 +115,8 @@ func (a *appState) login() {
 				return
 			}
 			a.loginCancel = nil
+			settings := a.settings
+			settings.ServerURL = serverURL
 			if err == nil {
 				settings.Username = username
 				err = WriteCredential(serverURL, Credential{Username: username, Password: password, Token: result.Token})

@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	overlay "github.com/egoist/mygo/fnmovieoverlay"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
 )
 
 // appState owns state shared by MyGo's UI callbacks. Domain state is grouped
@@ -44,6 +45,7 @@ type navigationUIState struct {
 	sidebarScroll    ui.ScrollState
 	selectedTab      int
 	wasSecondary     bool
+	commandPalette   command.State
 }
 
 type sessionUIState struct {
@@ -105,6 +107,7 @@ type taskbarUIState struct {
 	taskbarProgress          float64
 	taskbarProgressUpdatedAt time.Time
 	taskbarProgressSet       bool
+	taskbarButtons           playbackThumbState
 }
 
 type playbackUIState struct {
@@ -112,6 +115,9 @@ type playbackUIState struct {
 	playerWindow                 *mygo.Window
 	playerWindowRequest          uint64
 	playerWindowSizedForRequest  uint64
+	playerVideoRatio             float64
+	playerWindowRatio            float64
+	playerRatioSaveError         bool
 	playbackLoadingPlayer        *Player
 	playback                     PlaybackState
 	playingItem                  *MediaItem

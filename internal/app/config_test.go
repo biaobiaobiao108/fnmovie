@@ -14,10 +14,10 @@ func TestSettingsStartWithoutPersonalServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, err = LoadSettings()
-	if err != nil || settings.ServerURL != "" || settings.Username != "user" {
+	if err != nil || settings.ServerURL != "" || settings.Username != "user" || settings.LockPlaybackAspectRatio {
 		t.Fatalf("empty saved server should remain empty: settings=%+v err=%v", settings, err)
 	}
-	want := Settings{ServerURL: "http://nas.example/v", Username: "user"}
+	want := Settings{ServerURL: "http://nas.example/v", Username: "user", LockPlaybackAspectRatio: true}
 	if err := SaveSettings(want); err != nil {
 		t.Fatal(err)
 	}

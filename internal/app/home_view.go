@@ -88,7 +88,7 @@ func (a *appState) homeContinueHeader(c *ui.Context, canScroll bool, cardWidth f
 		}
 		if len(a.home.Continue) > 0 {
 			if actionButton(c.Key("home-continue-all"), "查看全部 ›").BorderWidth(0).Background(ui.Transparent).TextColor(c.Theme().Accent).Clicked() {
-				a.home.AllContinue = true
+				a.navigateCatalog("home", "", true)
 			}
 		}
 		if canScroll {

@@ -139,12 +139,16 @@ func (a *appState) finishPlayerStartup(ctx context.Context, requestID uint64, se
 	}
 	a.playingItem = &item
 	a.playback = PlaybackState{Active: true, Title: item.Title, URL: stream.URL, Position: stream.ResumeAt, Duration: stream.Duration, Volume: 100, Speed: 1, Quality: stream.Quality}
-	a.sizePlayerWindowForVideo(requestID, player.Snapshot())
+	snapshot := player.Snapshot()
+	a.playback.Paused = snapshot.Paused
+	a.sizePlayerWindowForVideo(requestID, snapshot)
+	a.updatePlayerVideoAspect(requestID, snapshot)
 	player.ShowSurface()
 	a.playbackLoadingPlayer = nil
 	a.playerProxy = proxy
 	a.syncWindowTitle()
 	a.syncPlaybackTaskbarProgress()
+	a.syncPlaybackThumbBar()
 	a.clearPlaybackLoadingState()
 	a.seekSliderPosition = stream.ResumeAt
 	a.seekFeedback = seekFeedback{}
@@ -275,6 +279,7 @@ func (a *appState) trackPlayback(ctx context.Context, item MediaItem, player *Pl
 				return
 			}
 			a.sizePlayerWindowForVideo(a.playerWindowRequest, snapshot)
+			a.updatePlayerVideoAspect(a.playerWindowRequest, snapshot)
 			seekWasPending, seekError := a.seekFeedback.Pending, a.seekFeedback.Error
 			a.playback.Position = a.seekFeedback.position(snapshot, a.playback.Position)
 			if seekWasPending != a.seekFeedback.Pending || seekError != a.seekFeedback.Error {
@@ -296,6 +301,7 @@ func (a *appState) trackPlayback(ctx context.Context, item MediaItem, player *Pl
 				a.playback.Duration = duration
 			}
 			a.syncPlaybackTaskbarProgress()
+			a.syncPlaybackThumbBar()
 			if a.playerOverlayWindow != nil {
 				a.playerOverlayWindow.Invalidate()
 			}
@@ -403,6 +409,9 @@ func (a *appState) closePlayer(keepWindow bool) (*Server, *MediaItem, float64, f
 		position, duration = a.player.Position()
 	}
 	a.clearPlaybackTaskbarProgress()
+	a.hidePlaybackThumbBar()
+	a.playerVideoRatio = 0
+	a.syncPlayerWindowAspect()
 	a.closePlayerOverlay()
 	a.playerProxy.Close()
 	var window *mygo.Window
