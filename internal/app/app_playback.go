@@ -274,7 +274,9 @@ func (a *appState) trackPlayback(ctx context.Context, item MediaItem, player *Pl
 		}
 		snapshot := player.Snapshot()
 		position, duration := snapshot.Position, snapshot.Duration
-		a.window.Update(func() {
+		// Window.Update rebuilds the entire library window behind the player.
+		// RunOnMain keeps playback state current without forcing that rebuild.
+		mygo.RunOnMain(func() {
 			if ctx.Err() != nil || a.player != player || !a.playback.Active || a.playingItem == nil || a.playingItem.ID != item.ID {
 				return
 			}
@@ -302,7 +304,7 @@ func (a *appState) trackPlayback(ctx context.Context, item MediaItem, player *Pl
 			}
 			a.syncPlaybackTaskbarProgress()
 			a.syncPlaybackThumbBar()
-			if a.playerOverlayWindow != nil {
+			if a.playerOverlayIsVisible() && a.playerOverlayWindow != nil {
 				a.playerOverlayWindow.Invalidate()
 			}
 		})

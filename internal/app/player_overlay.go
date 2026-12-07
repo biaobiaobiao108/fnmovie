@@ -166,9 +166,12 @@ func (a *appState) syncPlayerOverlay() {
 		}
 		a.syncPlayerSeekFeedbackVisibility()
 	}
-	a.playerOverlayWindow.Invalidate()
-	a.playerHeaderWindow.Invalidate()
-	if a.playerOverlayMenu != "" && a.playerMenuWindow != nil {
+	visible := a.playerOverlayIsVisible()
+	if visible {
+		a.playerOverlayWindow.Invalidate()
+		a.playerHeaderWindow.Invalidate()
+	}
+	if visible && a.playerOverlayMenu != "" && a.playerMenuWindow != nil {
 		if menuBounds := playerMenuBounds(bounds); a.playerMenuWindow.ContentBounds() != menuBounds {
 			a.playerMenuWindow.SetContentBounds(menuBounds)
 		}
@@ -193,6 +196,12 @@ func (a *appState) syncPlayerOverlay() {
 		updatePlayerOverlayShapes(owner, a.playerHeaderWindow.NativeHandle(), a.playerOverlayWindow.NativeHandle())
 		a.playerOverlayShape = shape
 	}
+}
+
+func (a *appState) playerOverlayIsVisible() bool {
+	a.overlayMu.Lock()
+	defer a.overlayMu.Unlock()
+	return a.playerOverlayVisible
 }
 
 func playerSeekFeedbackBounds(bounds mygo.Rectangle) mygo.Rectangle {

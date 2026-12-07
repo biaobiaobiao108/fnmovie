@@ -91,6 +91,9 @@ const (
 	mpvEventFileLoaded          = 8
 	mpvEventPropertyChange      = 22
 	mpvTrackListObserveUserdata = 1
+
+	playerStartupPollInterval = 50 * time.Millisecond
+	playerSteadyPollInterval  = 180 * time.Millisecond
 )
 
 func mpvNodeFlag(node mpvNode) bool {
@@ -376,8 +379,11 @@ func (p *playerProcess) eventLoop() {
 		p.stateMu.Unlock()
 		close(p.done)
 	}()
-	ticker := time.NewTicker(180 * time.Millisecond)
+	// Poll faster until the first file-loaded event so startup does not wait a
+	// full steady-state interval for dimensions and playback metadata.
+	ticker := time.NewTicker(playerStartupPollInterval)
 	defer ticker.Stop()
+	startupPolling := true
 	for {
 		select {
 		case <-p.events:
@@ -438,6 +444,13 @@ func (p *playerProcess) eventLoop() {
 		p.refreshState()
 		if fileLoaded {
 			p.loadOnce.Do(func() { close(p.loaded) })
+		}
+		p.stateMu.RLock()
+		loaded := p.state.Loaded
+		p.stateMu.RUnlock()
+		if startupPolling && (fileLoaded || loaded) {
+			startupPolling = false
+			ticker.Reset(playerSteadyPollInterval)
 		}
 	}
 }
