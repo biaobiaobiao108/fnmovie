@@ -10,6 +10,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"log"
 	"math"
 	"os"
@@ -43,6 +44,11 @@ type posterEntry struct {
 	bytes  int64
 }
 
+type posterDiskEntry struct {
+	size int64
+	at   time.Time
+}
+
 type posterRequest struct {
 	generation uint64
 	key        posterKey
@@ -68,6 +74,9 @@ type PosterLoader struct {
 	maxBytes      int64
 	diskDir       string
 	diskMu        sync.Mutex
+	diskEntries   map[string]posterDiskEntry
+	diskBytes     int64
+	diskIndexed   bool
 	paused        bool
 	closed        bool
 	generation    uint64
@@ -86,7 +95,7 @@ func NewPosterLoader() *PosterLoader {
 			p.diskDir = ""
 		}
 	}
-	p.prunePosterDisk()
+	go p.prunePosterDisk()
 	for i := 0; i < posterWorkers; i++ {
 		go p.worker()
 	}
@@ -343,18 +352,38 @@ func (p *PosterLoader) loadPosterWithTint(request posterRequest) (*ui.Bitmap, in
 }
 
 func (p *PosterLoader) readCachedPosterSource(path string) ([]byte, bool) {
-	p.diskMu.Lock()
-	defer p.diskMu.Unlock()
-	info, err := os.Stat(path)
-	if err != nil || time.Since(info.ModTime()) >= 30*24*time.Hour {
+	file, err := os.Open(path)
+	if err != nil {
 		return nil, false
 	}
-	data, err := os.ReadFile(path)
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, false
+	}
+	if time.Since(info.ModTime()) >= 30*24*time.Hour {
+		_ = file.Close()
+		p.diskMu.Lock()
+		if removeErr := os.Remove(path); removeErr == nil || os.IsNotExist(removeErr) {
+			p.forgetPosterDiskEntryLocked(path)
+		}
+		p.diskMu.Unlock()
+		return nil, false
+	}
+	data, err := io.ReadAll(file)
+	_ = file.Close()
 	if err != nil {
 		return nil, false
 	}
 	now := time.Now()
-	_ = os.Chtimes(path, now, now)
+	if err := os.Chtimes(path, now, now); err != nil {
+		now = info.ModTime()
+	}
+	p.diskMu.Lock()
+	if p.diskIndexed {
+		p.trackPosterDiskEntryLocked(path, info.Size(), now)
+	}
+	p.diskMu.Unlock()
 	return data, true
 }
 
@@ -399,9 +428,20 @@ func (p *PosterLoader) cachePosterSource(path string, data []byte) {
 	if int64(len(data)) > posterDiskCacheBudget {
 		return
 	}
-	_ = os.Remove(path)
+	if !p.ensurePosterDiskIndexLocked() {
+		return
+	}
+	if _, ok := p.diskEntries[path]; ok {
+		if err := os.Remove(path); err == nil || os.IsNotExist(err) {
+			p.forgetPosterDiskEntryLocked(path)
+		}
+	}
 	if p.prunePosterDiskLocked(int64(len(data))) {
-		_ = writePosterSource(path, data)
+		if err := writePosterSource(path, data); err == nil {
+			if info, statErr := os.Stat(path); statErr == nil {
+				p.trackPosterDiskEntryLocked(path, info.Size(), info.ModTime())
+			}
+		}
 	}
 }
 
@@ -412,47 +452,82 @@ func (p *PosterLoader) prunePosterDisk() {
 }
 
 func (p *PosterLoader) prunePosterDiskLocked(reserved int64) bool {
-	dir := p.diskDir
-	removeStaleCacheTemps(dir, "poster-", time.Hour, time.Now())
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+	if !p.ensurePosterDiskIndexLocked() {
 		return false
 	}
-	type diskEntry struct {
-		path string
-		size int64
-		at   time.Time
+	if p.diskBytes+reserved <= posterDiskCacheBudget {
+		return true
 	}
-	files := make([]diskEntry, 0, len(entries))
-	var total int64
+	type victim struct {
+		path string
+		posterDiskEntry
+	}
+	victims := make([]victim, 0, len(p.diskEntries))
+	for path, entry := range p.diskEntries {
+		victims = append(victims, victim{path: path, posterDiskEntry: entry})
+	}
+	sort.Slice(victims, func(i, j int) bool { return victims[i].at.Before(victims[j].at) })
+	for _, entry := range victims {
+		if p.diskBytes+reserved <= posterDiskCacheBudget {
+			break
+		}
+		if err := os.Remove(entry.path); err == nil || os.IsNotExist(err) {
+			p.forgetPosterDiskEntryLocked(entry.path)
+		}
+	}
+	return p.diskBytes+reserved <= posterDiskCacheBudget
+}
+
+func (p *PosterLoader) ensurePosterDiskIndexLocked() bool {
+	if p.diskIndexed {
+		return p.diskDir != ""
+	}
+	p.diskEntries = map[string]posterDiskEntry{}
+	p.diskBytes = 0
+	p.diskIndexed = true
+	if p.diskDir == "" {
+		return false
+	}
+	removeStaleCacheTemps(p.diskDir, "poster-", time.Hour, time.Now())
+	entries, err := os.ReadDir(p.diskDir)
+	if err != nil {
+		p.diskIndexed = false
+		return false
+	}
+	now := time.Now()
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) == ".tmp" {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
+		path := filepath.Join(p.diskDir, entry.Name())
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		if time.Since(info.ModTime()) > 30*24*time.Hour && os.Remove(path) == nil {
-			continue
+		if now.Sub(info.ModTime()) >= 30*24*time.Hour {
+			if os.Remove(path) == nil || os.IsNotExist(err) {
+				continue
+			}
 		}
-		files = append(files, diskEntry{path: path, size: info.Size(), at: info.ModTime()})
-		total += info.Size()
+		p.diskEntries[path] = posterDiskEntry{size: info.Size(), at: info.ModTime()}
+		p.diskBytes += info.Size()
 	}
-	if total+reserved <= posterDiskCacheBudget {
-		return true
+	return true
+}
+
+func (p *PosterLoader) trackPosterDiskEntryLocked(path string, size int64, at time.Time) {
+	if old, ok := p.diskEntries[path]; ok {
+		p.diskBytes -= old.size
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].at.Before(files[j].at) })
-	for _, file := range files {
-		if total+reserved <= posterDiskCacheBudget {
-			break
-		}
-		if os.Remove(file.path) == nil {
-			total -= file.size
-		}
+	p.diskEntries[path] = posterDiskEntry{size: size, at: at}
+	p.diskBytes += size
+}
+
+func (p *PosterLoader) forgetPosterDiskEntryLocked(path string) {
+	if old, ok := p.diskEntries[path]; ok {
+		p.diskBytes -= old.size
+		delete(p.diskEntries, path)
 	}
-	return total+reserved <= posterDiskCacheBudget
 }
 
 func (p *PosterLoader) putLocked(key posterKey, bitmap *ui.Bitmap, size int64) {

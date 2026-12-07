@@ -419,24 +419,24 @@ func (c *CatalogCache) setDetailLocked(serverURL string, item MediaItem, usernam
 }
 
 func (c *CatalogCache) snapshotLocked() catalogDisk {
+	// Entries are replaced rather than mutated after insertion, so copying the
+	// maps is enough. Deep-cloning every page here made each save allocate a
+	// second copy of the entire cache before JSON encoding.
 	snapshot := newCatalogDisk()
 	snapshot.Version = catalogCacheVersion
 	for k, libs := range c.data.Libraries {
-		snapshot.Libraries[k] = append([]MediaLibrary(nil), libs...)
+		snapshot.Libraries[k] = libs
 	}
 	for k, page := range c.data.Pages {
-		page.Items = cloneHomeProgress(page.Items)
 		snapshot.Pages[k] = page
 	}
 	for k, item := range c.data.Details {
-		snapshot.Details[k] = cloneHomeProgress([]MediaItem{item})[0]
+		snapshot.Details[k] = item
 	}
 	for k, heroes := range c.data.HomeHeroes {
-		heroes.Items = cloneHomeHeroes(heroes.Items)
 		snapshot.HomeHeroes[k] = heroes
 	}
 	for k, cont := range c.data.HomeContinue {
-		cont.Items = cloneHomeContinue(cont.Items)
 		snapshot.HomeContinue[k] = cont
 	}
 	for k, at := range c.data.Usage {
@@ -489,6 +489,13 @@ func catalogDiskWithinByteBudget(disk *catalogDisk, maxBytes int64) ([]byte, err
 	if maxBytes <= 0 {
 		return nil, fmt.Errorf("catalog cache byte budget must be positive")
 	}
+	encoded, err := json.Marshal(disk)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(encoded)) <= maxBytes {
+		return encoded, nil
+	}
 	entries := catalogCacheEntries(disk)
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].at.Equal(entries[j].at) {
@@ -528,7 +535,7 @@ func catalogDiskWithinByteBudget(disk *catalogDisk, maxBytes int64) ([]byte, err
 		}
 		removed = i + 1
 	}
-	encoded, err := json.Marshal(disk)
+	encoded, err = json.Marshal(disk)
 	if err != nil {
 		return nil, err
 	}

@@ -484,3 +484,25 @@ func TestPosterDiskWritesEnforceBudgetAcrossConcurrentWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestPosterDiskIndexTracksWritesAndReads(t *testing.T) {
+	loader := &PosterLoader{diskDir: t.TempDir()}
+	loader.prunePosterDisk()
+	path := posterSourcePath(loader.diskDir, "tracked")
+	loader.cachePosterSource(path, []byte("poster"))
+	entry, ok := loader.diskEntries[path]
+	if !ok || entry.size != 6 || loader.diskBytes != 6 {
+		t.Fatalf("written entry = %+v, bytes=%d; want 6-byte tracked source", entry, loader.diskBytes)
+	}
+	before := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, before, before); err != nil {
+		t.Fatal(err)
+	}
+	loader.diskEntries[path] = posterDiskEntry{size: 6, at: before}
+	if data, ok := loader.readCachedPosterSource(path); !ok || string(data) != "poster" {
+		t.Fatalf("cached source = %q, found=%t", data, ok)
+	}
+	if updated := loader.diskEntries[path]; !updated.at.After(before) || loader.diskBytes != 6 {
+		t.Fatalf("read did not refresh the cache index: before=%v after=%v bytes=%d", before, updated.at, loader.diskBytes)
+	}
+}
